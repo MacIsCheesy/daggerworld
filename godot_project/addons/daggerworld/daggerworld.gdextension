@@ -1,0 +1,13 @@
+[configuration]
+entry_symbol = "daggerworld_library_init"
+compatibility_minimum = "4.1"
+
+[libraries]
+; After building, the SConstruct places the library here.
+; Adjust if your OS/target differs.
+windows.debug.x86_64   = "res://addons/daggerworld/bin/daggerworld.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/daggerworld/bin/daggerworld.windows.template_release.x86_64.dll"
+linux.debug.x86_64     = "res://addons/daggerworld/bin/daggerworld.linux.template_debug.x86_64.so"
+linux.release.x86_64   = "res://addons/daggerworld/bin/daggerworld.linux.template_release.x86_64.so"
+macos.debug             = "res://addons/daggerworld/bin/daggerworld.macos.template_debug.dylib"
+macos.release           = "res://addons/daggerworld/bin/daggerworld.macos.template_release.dylib"
