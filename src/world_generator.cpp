@@ -8,8 +8,12 @@
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/classes/thread.hpp>
+#include <godot_cpp/classes/mutex.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/variant/callable.hpp>
 
 #include <cmath>
 #include <vector>
@@ -40,9 +44,9 @@ static constexpr float H_PLAINS_MAX =  40.0f;
 static constexpr float H_FOREST_MIN =   1.0f;
 static constexpr float H_FOREST_MAX =  40.0f;
 static constexpr float H_FOOT_MIN   =  40.0f;
-static constexpr float H_FOOT_MAX   =  80.0f;
-static constexpr float H_MTN_MIN    =  80.0f;
-static constexpr float H_MTN_MAX    = 150.0f;
+static constexpr float H_FOOT_MAX   =  90.0f;
+static constexpr float H_MTN_MIN    =  90.0f;
+static constexpr float H_MTN_MAX    = 400.0f;
 
 // ============================================================================
 // Tuning
@@ -52,9 +56,8 @@ static constexpr float BEACH_MAX_BLEND  = 0.30f;
 static constexpr float BEACH_MIN_BLEND  = 0.04f;
 static constexpr float SKIRT_DEPTH      = 80.0f;
 
-// How many chunks to rebuild per _process call when LOD changes
-// Keep low to avoid frame spikes (1-2 per frame is smooth)
-static constexpr int MAX_LOD_REBUILDS_PER_FRAME = 2;
+// Max results to apply per frame — keeps main thread smooth
+static constexpr int MAX_RESULTS_PER_FRAME = 4;
 
 // ============================================================================
 // fBm parameters
@@ -68,7 +71,7 @@ struct FbmParams {
 
 static constexpr FbmParams FBM_PLAINS = { 5, 0.00035f, 2.0f, 0.50f };
 static constexpr FbmParams FBM_FOOT   = { 6, 0.00025f, 2.2f, 0.52f };
-static constexpr FbmParams FBM_MTN    = { 8, 0.00020f, 2.3f, 0.55f };
+static constexpr FbmParams FBM_MTN    = { 8, 0.00012f, 2.4f, 0.68f };
 
 // ============================================================================
 // Simplex noise
@@ -158,14 +161,32 @@ static inline float smoothstep(float t){
 // ============================================================================
 // Lifecycle
 // ============================================================================
-WorldGenerator::WorldGenerator(){map_image_path="res://assets/maps/world_map.png";seed=1337;}
+WorldGenerator::WorldGenerator(){
+    map_image_path="res://assets/maps/world_map.png";
+    seed=1337;
+}
 WorldGenerator::~WorldGenerator(){}
 
 void WorldGenerator::_ready(){
     load_map_image();
     build_biome_map();
     setup_material();
-    generate_all_chunks(); // generates entire world at LOD_LOW, then upgrades near camera
+    generate_all_chunks();
+
+    // Start background worker thread
+    work_mutex  = memnew(Mutex);
+    result_mutex= memnew(Mutex);
+    thread_running.store(true);
+    worker_thread = memnew(Thread);
+    worker_thread->start(Callable(this, "_thread_func"));
+}
+
+void WorldGenerator::_exit_tree(){
+    // Signal thread to stop and wait for it
+    thread_running.store(false);
+    if(worker_thread.is_valid() && worker_thread->is_started()){
+        worker_thread->wait_to_finish();
+    }
 }
 
 void WorldGenerator::_bind_methods(){
@@ -173,6 +194,8 @@ void WorldGenerator::_bind_methods(){
     ClassDB::bind_method(D_METHOD("get_map_image_path"),&WorldGenerator::get_map_image_path);
     ClassDB::bind_method(D_METHOD("set_seed","seed"),&WorldGenerator::set_seed);
     ClassDB::bind_method(D_METHOD("get_seed"),&WorldGenerator::get_seed);
+    ClassDB::bind_method(D_METHOD("get_height_at","wx","wz"),&WorldGenerator::get_height_at);
+    ClassDB::bind_method(D_METHOD("_thread_func"),&WorldGenerator::_thread_func);
     ADD_PROPERTY(PropertyInfo(Variant::STRING,"map_image_path",PROPERTY_HINT_FILE,"*.png"),
                  "set_map_image_path","get_map_image_path");
     ADD_PROPERTY(PropertyInfo(Variant::INT,"seed"),"set_seed","get_seed");
@@ -307,14 +330,12 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     float w_pla =biome_weight(u,v,BIOME_PLAINS);
     float w_wat =biome_weight(u,v,BIOME_WATER);
 
-    // Redistribute water weight to land biomes proportionally
     float wls=w_mtn+w_foot+w_for+w_pla;
     if(wls>0.001f){
         float sc=(wls+w_wat)/wls;
         w_mtn*=sc; w_foot*=sc; w_for*=sc; w_pla*=sc;
     }
 
-    // Wide smoothstep on each weight
     auto sw=[](float w,float band)->float{
         float lo=0.5f-band*0.5f,hi=0.5f+band*0.5f;
         float t=std::max(0.0f,std::min(1.0f,(w-lo)/std::max(0.001f,hi-lo)));
@@ -328,44 +349,58 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     if(ss<0.001f) ss=1.0f;
     sw_mtn/=ss; sw_foot/=ss; sw_for/=ss; sw_pla/=ss;
 
-    // Blended height range — continuous across all biome borders
     float h_min=H_PLAINS_MIN*sw_pla+H_FOREST_MIN*sw_for
                +H_FOOT_MIN  *sw_foot+H_MTN_MIN  *sw_mtn;
     float h_max=H_PLAINS_MAX*sw_pla+H_FOREST_MAX*sw_for
                +H_FOOT_MAX  *sw_foot+H_MTN_MAX  *sw_mtn;
 
-    // Single unified noise evaluation per vertex
     float n_base  =fbm(wx,wz,FBM_PLAINS,seed);
     float n_foot  =fbm(wx,wz,FBM_FOOT,  seed+15731);
     float n_ridge =fbm_ridged(wx,wz,FBM_MTN,seed+24571);
+    float n_ridge2=fbm_ridged(wx,wz,FBM_MTN,seed+31337);
+    float mtn_noise=n_ridge*0.7f+n_ridge2*0.3f;
+
+    // Domain warping — offset the mountain noise input by another noise sample
+    // This breaks up the regularity and creates dramatic overhanging ridges
+    float warp_x = fbm(wx + 300.0f, wz, FBM_MTN, seed + 99991) * 200.0f;
+    float warp_z = fbm(wx, wz + 300.0f, FBM_MTN, seed + 88883) * 200.0f;
+    float mtn_warped = fbm_ridged(wx + warp_x, wz + warp_z, FBM_MTN, seed + 24571);
+    mtn_noise = mtn_noise * 0.5f + mtn_warped * 0.5f;
 
     float noise=n_base*(sw_pla+sw_for)
-               +(n_base*0.5f+n_foot*0.5f)*sw_foot
-               +(n_base*0.3f+n_ridge*0.7f)*sw_mtn;
+            +(n_base*0.5f+n_foot*0.5f)*sw_foot
+            +(n_base*0.05f+mtn_noise*0.95f)*sw_mtn;
     noise=std::max(0.0f,std::min(1.0f,noise));
 
     float result=h_min+noise*(h_max-h_min);
-
-    // Pull height toward water near coast — purely based on biome weight,
-    // so it's identical from any chunk (no seams)
     float coast_t=smoothstep(1.0f-(w_wat/0.5f));
     result=result*coast_t+H_WATER*(1.0f-coast_t);
-
     return result;
 }
 
 // ============================================================================
-// Chunk generation — all chunks at startup, LOD_LOW by default
+// Height query for GDScript
+// ============================================================================
+float WorldGenerator::get_height_at(float wx,float wz) const{
+    if(biome_map.empty()) return 0.0f;
+    const float ww=(float)(map_w*CHUNKS_PER_PIXEL)*CHUNK_SIZE;
+    const float wh=(float)(map_h*CHUNKS_PER_PIXEL)*CHUNK_SIZE;
+    float u=(wx/ww)*(float)map_w;
+    float v=(wz/wh)*(float)map_h;
+    float sd=0.0f;
+    classify_vertex(wx,wz,sd);
+    return compute_height(wx,wz,u,v);
+}
+
+// ============================================================================
+// Initial world generation — all chunks at LOD_LOW on main thread
 // ============================================================================
 void WorldGenerator::generate_all_chunks(){
     if(biome_map.empty()) return;
-
     total_chunks_x=map_w*CHUNKS_PER_PIXEL;
     total_chunks_z=map_h*CHUNKS_PER_PIXEL;
     int total=total_chunks_x*total_chunks_z;
-
     chunk_data.resize(total);
-
     UtilityFunctions::print("[WG] Generating ",total," chunks at LOD_LOW...");
 
     for(int cz=0;cz<total_chunks_z;++cz){
@@ -373,24 +408,21 @@ void WorldGenerator::generate_all_chunks(){
             int idx=chunk_index(cx,cz);
             ChunkData &cd=chunk_data[idx];
             cd.cx=cx; cd.cz=cz; cd.lod=LOD_LOW;
+            cd.rebuild_queued=false;
 
-            // Visual mesh
             cd.mi=memnew(MeshInstance3D);
             cd.mi->set_mesh(build_chunk_mesh(cx,cz,LOD_VERTS[LOD_LOW]));
             cd.mi->set_surface_override_material(0,terrain_material);
             cd.mi->set_position(Vector3((float)cx*CHUNK_SIZE,0,(float)cz*CHUNK_SIZE));
             add_child(cd.mi);
-
-            // No collision at LOD_LOW — added when upgraded to LOD_HIGH
             cd.body=nullptr;
         }
     }
-
     UtilityFunctions::print("[WG] World generated. LOD will upgrade near camera.");
 }
 
 // ============================================================================
-// LOD helper
+// LOD helpers
 // ============================================================================
 LodLevel WorldGenerator::lod_for_dist(int dist) const{
     if(dist<=LOD_DIST[LOD_HIGH])   return LOD_HIGH;
@@ -398,14 +430,10 @@ LodLevel WorldGenerator::lod_for_dist(int dist) const{
     return LOD_LOW;
 }
 
-void WorldGenerator::rebuild_chunk_lod(ChunkData &cd, LodLevel new_lod){
-    if(cd.lod==new_lod) return;
+void WorldGenerator::apply_chunk_lod(ChunkData &cd, LodLevel lod, Ref<ArrayMesh> mesh){
+    cd.mi->set_mesh(mesh);
 
-    int vps=LOD_VERTS[(int)new_lod];
-    cd.mi->set_mesh(build_chunk_mesh(cd.cx,cd.cz,vps));
-
-    // Add collision body when upgrading to LOD_HIGH, remove otherwise
-    if(new_lod==LOD_HIGH && cd.body==nullptr){
+    if(lod==LOD_HIGH && cd.body==nullptr){
         cd.body=memnew(StaticBody3D);
         Ref<BoxShape3D> box=memnew(BoxShape3D);
         box->set_size(Vector3(CHUNK_SIZE,1.0f,CHUNK_SIZE));
@@ -415,19 +443,90 @@ void WorldGenerator::rebuild_chunk_lod(ChunkData &cd, LodLevel new_lod){
         cd.body->add_child(col);
         cd.body->set_position(Vector3((float)cd.cx*CHUNK_SIZE,0,(float)cd.cz*CHUNK_SIZE));
         add_child(cd.body);
-    } else if(new_lod!=LOD_HIGH && cd.body!=nullptr){
+    } else if(lod!=LOD_HIGH && cd.body!=nullptr){
         cd.body->queue_free();
         cd.body=nullptr;
     }
 
-    cd.lod=new_lod;
+    cd.lod=lod;
+    cd.rebuild_queued=false;
 }
 
 // ============================================================================
-// _process — LOD update, rate-limited to avoid frame spikes
+// Threading
+// ============================================================================
+void WorldGenerator::_push_work(int cx,int cz,LodLevel lod){
+    work_mutex->lock();
+    MeshWorkItem item;
+    item.cx=cx; item.cz=cz;
+    item.vps=LOD_VERTS[(int)lod];
+    item.lod=lod;
+    work_queue.push(item);
+    work_mutex->unlock();
+}
+
+void WorldGenerator::_thread_func(){
+    while(thread_running.load()){
+        // Grab a work item
+        work_mutex->lock();
+        bool has_work=!work_queue.empty();
+        MeshWorkItem item;
+        if(has_work){
+            item=work_queue.front();
+            work_queue.pop();
+        }
+        work_mutex->unlock();
+
+        if(!has_work){
+            // Nothing to do — sleep briefly to avoid spinning
+            OS::get_singleton()->delay_usec(1000); // 1ms
+            continue;
+        }
+
+        // Build the mesh — pure math, safe on background thread
+        Ref<ArrayMesh> mesh=build_chunk_mesh(item.cx,item.cz,item.vps);
+
+        // Push result
+        result_mutex->lock();
+        MeshResult result;
+        result.cx=item.cx; result.cz=item.cz;
+        result.lod=item.lod; result.mesh=mesh;
+        result_queue.push(result);
+        result_mutex->unlock();
+    }
+}
+
+void WorldGenerator::_apply_results(){
+    result_mutex->lock();
+    int applied=0;
+    while(!result_queue.empty() && applied<MAX_RESULTS_PER_FRAME){
+        MeshResult r=result_queue.front();
+        result_queue.pop();
+        result_mutex->unlock();
+
+        int idx=chunk_index(r.cx,r.cz);
+        if(idx>=0 && idx<(int)chunk_data.size()){
+            ChunkData &cd=chunk_data[idx];
+            // Only apply if this is still the LOD we wanted
+            if(cd.pending_lod==r.lod){
+                apply_chunk_lod(cd,r.lod,r.mesh);
+            }
+        }
+
+        ++applied;
+        result_mutex->lock();
+    }
+    result_mutex->unlock();
+}
+
+// ============================================================================
+// _process — LOD detection on main thread, mesh building on worker thread
 // ============================================================================
 void WorldGenerator::_process(double /*delta*/){
     if(chunk_data.empty()) return;
+
+    // Apply any finished meshes from the worker thread
+    _apply_results();
 
     Camera3D *cam=get_viewport()->get_camera_3d();
     if(!cam) return;
@@ -440,23 +539,24 @@ void WorldGenerator::_process(double /*delta*/){
     if(cam_chunk==last_cam_chunk) return;
     last_cam_chunk=cam_chunk;
 
-    // Find chunks whose LOD needs changing, process a few per frame
-    int rebuilt=0;
-    for(int cz=0;cz<total_chunks_z&&rebuilt<MAX_LOD_REBUILDS_PER_FRAME;++cz){
-        for(int cx=0;cx<total_chunks_x&&rebuilt<MAX_LOD_REBUILDS_PER_FRAME;++cx){
+    // Check all chunks for LOD changes — only queue work if needed
+    for(int cz=0;cz<total_chunks_z;++cz){
+        for(int cx=0;cx<total_chunks_x;++cx){
             int dist=std::max(abs(cx-cam_chunk.x),abs(cz-cam_chunk.y));
             LodLevel wanted=lod_for_dist(dist);
             ChunkData &cd=chunk_data[chunk_index(cx,cz)];
-            if(cd.lod!=wanted){
-                rebuild_chunk_lod(cd,wanted);
-                ++rebuilt;
+
+            if(cd.lod!=wanted && !cd.rebuild_queued){
+                cd.pending_lod=wanted;
+                cd.rebuild_queued=true;
+                _push_work(cx,cz,wanted);
             }
         }
     }
 }
 
 // ============================================================================
-// Mesh building
+// Mesh building — called from worker thread, no scene tree access
 // ============================================================================
 Ref<ArrayMesh> WorldGenerator::build_chunk_mesh(int cx,int cz,int vps){
     const int   Q   =vps-1;
@@ -474,7 +574,6 @@ Ref<ArrayMesh> WorldGenerator::build_chunk_mesh(int cx,int cz,int vps){
     PackedColorArray   cols;  cols.resize(SV+SKV);
     PackedInt32Array   idxs;  idxs.resize(SI+SKI);
 
-    // Cache heights for normal computation
     std::vector<float> hgrid(vps*vps);
 
     for(int vz=0;vz<vps;++vz){
@@ -493,14 +592,30 @@ Ref<ArrayMesh> WorldGenerator::build_chunk_mesh(int cx,int cz,int vps){
             verts[i]=Vector3((float)vx*STP,y,(float)vz*STP);
             norms[i]=Vector3(0,1,0);
 
-            switch(zone){
-                case ZONE_WATER:     cols[i]=COLOR_WATER;     break;
-                case ZONE_BEACH:     cols[i]=COLOR_BEACH;     break;
-                case ZONE_PLAINS:    cols[i]=COLOR_PLAINS;    break;
-                case ZONE_FOREST:    cols[i]=COLOR_FOREST;    break;
-                case ZONE_FOOTHILLS: cols[i]=COLOR_FOOTHILLS; break;
-                case ZONE_MOUNTAIN:  cols[i]=COLOR_MOUNTAIN;  break;
+            // Biome color blending
+            float bw_mtn =biome_weight(u,v,BIOME_MOUNTAIN);
+            float bw_foot=biome_weight(u,v,BIOME_FOOTHILLS);
+            float bw_for =biome_weight(u,v,BIOME_FOREST);
+            float bw_pla =biome_weight(u,v,BIOME_PLAINS);
+
+            Color blended_col;
+            if(zone==ZONE_WATER){
+                blended_col=COLOR_WATER;
+            } else if(zone==ZONE_BEACH){
+                blended_col=COLOR_BEACH;
+            } else if(zone==ZONE_MOUNTAIN){
+                blended_col=COLOR_MOUNTAIN;
+            } else {
+                float land_sum=bw_pla+bw_for+bw_foot;
+                if(land_sum>0.001f){
+                    float inv=1.0f/land_sum;
+                    bw_pla*=inv; bw_for*=inv; bw_foot*=inv;
+                }
+                blended_col=COLOR_PLAINS   *bw_pla
+                           +COLOR_FOREST   *bw_for
+                           +COLOR_FOOTHILLS*bw_foot;
             }
+            cols[i]=blended_col;
         }
     }
 

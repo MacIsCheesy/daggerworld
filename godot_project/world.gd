@@ -1,7 +1,7 @@
 extends Node3D
 
 const MOVE_SPEED   : float = 300.0
-const SPRINT_MULT  : float = 4.0
+const SPRINT_MULT  : float = 0.05
 const SENSITIVITY  : float = 0.003
 
 var cam   : Camera3D
@@ -9,12 +9,26 @@ var pitch : float = -25.0
 var yaw   : float = 0.0
 
 func _ready() -> void:
-	_setup_world()
 	_setup_environment()
 	_setup_sun()
 	_setup_camera()
+	
+	var gen := WorldGenerator.new()
+	gen.name = "WorldGenerator"
+	gen.map_image_path = "res://assets/maps/world_map.png"
+	gen.seed = 1337
+	add_child(gen)
+	
+	# Pass reference directly to TreeSpawner
+	var spawner := $TreeSpawner
+	if spawner:
+		spawner.set_wg(gen)
+	
+	var foliage := $FoliageSpawner
+	if foliage:
+		foliage.set_wg(gen)
+	
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-
 func _setup_world() -> void:
 	var gen := WorldGenerator.new()
 	gen.map_image_path = "res://assets/maps/world_map.png"
@@ -37,7 +51,7 @@ func _setup_sun() -> void:
 	var sun := DirectionalLight3D.new()
 	# Late afternoon: low from the southwest, warm golden tone
 	sun.rotation_degrees = Vector3(-38.0, -55.0, 0.0)
-	sun.light_color      = Color(1.0, 0.90, 0.70)
+	sun.light_color      = Color(0.997, 0.913, 0.571, 1.0)
 	sun.light_energy     = 1.5
 	sun.shadow_enabled   = true
 	add_child(sun)
