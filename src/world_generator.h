@@ -19,15 +19,12 @@
 
 namespace godot {
 
-// ---------------------------------------------------------------------------
-// Biome types
-// ---------------------------------------------------------------------------
 enum BiomeType : uint8_t {
-    BIOME_WATER      = 0,
-    BIOME_PLAINS     = 1,
-    BIOME_FOREST     = 2,
-    BIOME_FOOTHILLS  = 3,
-    BIOME_MOUNTAIN   = 4,
+    BIOME_WATER     = 0,
+    BIOME_PLAINS    = 1,
+    BIOME_FOREST    = 2,
+    BIOME_FOOTHILLS = 3,
+    BIOME_MOUNTAIN  = 4,
 };
 
 struct BiomeSample {
@@ -40,57 +37,35 @@ enum TerrainZone : uint8_t {
     ZONE_FOREST, ZONE_FOOTHILLS, ZONE_MOUNTAIN,
 };
 
-enum LodLevel : uint8_t {
-    LOD_HIGH   = 0,  // 129×129
-    LOD_MEDIUM = 1,  // 65×65
-    LOD_LOW    = 2,  // 33×33
-};
+// Single fixed quality — 129x129 vertices per chunk, no LOD
+static constexpr int MESH_VPS = 129;
 
-static constexpr int LOD_VERTS[3] = { 129, 65, 33 };
-static constexpr int LOD_DIST[3]  = { 5, 10, 999999 };
-
-// ---------------------------------------------------------------------------
-// Work item — a chunk that needs a mesh built
-// ---------------------------------------------------------------------------
 struct MeshWorkItem {
-    int      cx  = 0;
-    int      cz  = 0;
-    int      vps = 33; // vertices per side
-    LodLevel lod = LOD_LOW;
+    int cx = 0;
+    int cz = 0;
 };
 
-// ---------------------------------------------------------------------------
-// Result item — a finished mesh ready to be applied on the main thread
-// ---------------------------------------------------------------------------
 struct MeshResult {
-    int            cx  = 0;
-    int            cz  = 0;
-    LodLevel       lod = LOD_LOW;
-    Ref<ArrayMesh> mesh;
+    int                cx = 0;
+    int                cz = 0;
+    Ref<ArrayMesh>     mesh;
+    PackedVector3Array collision_faces;
 };
 
-// ---------------------------------------------------------------------------
-// Per-chunk data
-// ---------------------------------------------------------------------------
 struct ChunkData {
-    MeshInstance3D *mi   = nullptr;
-    StaticBody3D   *body = nullptr;
-    LodLevel        lod  = LOD_LOW;
-    LodLevel        pending_lod = LOD_LOW;
-    bool            rebuild_queued = false;
-    int             cx = 0;
-    int             cz = 0;
+    MeshInstance3D    *mi           = nullptr;
+    StaticBody3D      *body         = nullptr;
+    bool               built        = false;
+    int                cx           = 0;
+    int                cz           = 0;
 };
 
-// ---------------------------------------------------------------------------
-// WorldGenerator
-// ---------------------------------------------------------------------------
 class WorldGenerator : public Node3D {
     GDCLASS(WorldGenerator, Node3D)
 
 public:
     static constexpr float CHUNK_SIZE       = 128.0f;
-    static constexpr int   CHUNKS_PER_PIXEL = 4;
+    static constexpr int   CHUNKS_PER_PIXEL = 1;
 
     static const Color LAND_COLOR;
     static const Color WATER_COLOR;
@@ -107,10 +82,8 @@ private:
     int total_chunks_x = 0;
     int total_chunks_z = 0;
 
-    Vector2i last_cam_chunk = Vector2i(-999999, -999999);
     Ref<ShaderMaterial> terrain_material;
 
-    // ── Threading ─────────────────────────────────────────────────────────
     Ref<Thread> worker_thread;
     Ref<Mutex>  work_mutex;
     Ref<Mutex>  result_mutex;
@@ -120,10 +93,8 @@ private:
     std::atomic<bool>        thread_running { false };
 
     void _thread_func();
-    void _push_work(int cx, int cz, LodLevel lod);
-    void _apply_results(); // called on main thread each _process
+    void _apply_results();
 
-    // ── Internal ──────────────────────────────────────────────────────────
     void load_map_image();
     void build_biome_map();
     void setup_material();
@@ -136,9 +107,9 @@ private:
     TerrainZone classify_vertex(float wx, float wz, float &out_shore_dist) const;
     float       compute_height(float wx, float wz, float u, float v) const;
 
-    LodLevel       lod_for_dist(int dist) const;
-    Ref<ArrayMesh> build_chunk_mesh(int cx, int cz, int vps);
-    void           apply_chunk_lod(ChunkData &cd, LodLevel lod, Ref<ArrayMesh> mesh);
+    Ref<ArrayMesh> build_chunk_mesh(int cx, int cz);
+    void           apply_chunk(ChunkData &cd, Ref<ArrayMesh> mesh,
+                               const PackedVector3Array &faces);
 
     int chunk_index(int cx, int cz) const { return cz * total_chunks_x + cx; }
 
@@ -148,11 +119,14 @@ protected:
 public:
     WorldGenerator();
     ~WorldGenerator() override;
-    void _ready()   override;
+    void _ready()    override;
     void _process(double delta) override;
     void _exit_tree() override;
 
     float get_height_at(float wx, float wz) const;
+    void  set_camera_position(float x, float y, float z, float fx, float fy, float fz);
+    int   get_chunks_pending() const;
+    int   get_chunks_total()   const;
 
     void   set_map_image_path(const String &p);
     String get_map_image_path() const;

@@ -6,13 +6,13 @@ extends Node3D
 # Foliage per 128x128 chunk
 # ---------------------------------------------------------------------------
 const DENSITY := {
-	"plains":    60,
+	"plains":    50,
 	"forest":    90,
 	"foothills": 60,
 }
 
 const SCALE_MIN := 0.9
-const SCALE_MAX := 1.1
+const SCALE_MAX := 3
 
 # 6 chunks * 128 = 768 units
 const VISIBILITY_RANGE  : float = 768.0
@@ -21,32 +21,33 @@ const VISIBILITY_MARGIN : float = 96.0
 # ---------------------------------------------------------------------------
 # Asset paths
 # ---------------------------------------------------------------------------
-const BASE := "res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/"
+const BASE            : String = "res://addons/foliage/Fbx/"
+const FOLIAGE_TEXTURE : String = "res://addons/foliage/Fbx/T_Bush_temp_climate.png"
 
 const FOLIAGE_MESHES := [
-	BASE + "bush-01-mesh.tscn",    # 0
-	BASE + "bush-02-mesh.tscn",    # 1
-	BASE + "bush-03-mesh.tscn",    # 2
-	BASE + "bush-04-mesh.tscn",    # 3
-	BASE + "bush-05-mesh.tscn",    # 4
-	BASE + "clover-01-mesh.tscn",  # 5
-	BASE + "clover-02-mesh.tscn",  # 6
-	BASE + "clover-03-mesh.tscn",  # 7
-	BASE + "clover-04-mesh.tscn",  # 8
-	BASE + "clover-05-mesh.tscn",  # 9
-	BASE + "flowers-01-mesh.tscn", # 10
-	BASE + "flowers-02-mesh.tscn", # 11
-	BASE + "flowers-03-mesh.tscn", # 12
-	BASE + "flowers-04-mesh.tscn", # 13
-	BASE + "hedge-01-mesh.tscn",   # 14
+	BASE + "Bush_temp_climate_001.fbx",  # 0
+	BASE + "Bush_temp_climate_002.fbx",  # 1
+	BASE + "Bush_temp_climate_003.fbx",  # 2
+	BASE + "Bush_temp_climate_004.fbx",  # 3
+	BASE + "Bush_temp_climate_005.fbx",  # 4
+	BASE + "Bush_temp_climate_006.fbx",  # 5
+	BASE + "Bush_temp_climate_007.fbx",  # 6
+	BASE + "Bush_temp_climate_008.fbx",  # 7
+	BASE + "Bush_temp_climate_009.fbx",  # 8
+	BASE + "Bush_temp_climate_010.fbx",  # 9
+	BASE + "Bush_temp_climate_011.fbx",  # 10
+	BASE + "Bush_temp_climate_012.fbx",  # 11
+	BASE + "Bush_temp_climate_013.fbx",  # 12
 ]
 
-# Indices into FOLIAGE_MESHES per biome
+# All 13 bushes used in every biome
 const BIOME_POOL := {
-	"plains":    [5, 6, 7, 8, 9, 10, 11, 12, 13, 14],    # clovers, flowers, hedge
-	"forest":    [0, 1, 2, 3, 4, 10, 11, 12, 13, 14],    # bushes, flowers, hedge
-	"foothills": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14],    # bushes, clovers, hedge
+	"plains":    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+	"forest":    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+	"foothills": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
 }
+
+var _foliage_material : StandardMaterial3D = null
 
 var _wg        : Node3D = null
 var _meshes    : Array[Mesh] = []
@@ -56,9 +57,33 @@ var _map_h     : int = 0
 var _world_w   : float = 0.0
 var _world_h   : float = 0.0
 
+var _chunk_nodes    : Array = []
+var _total_chunks_x : int   = 0
+var _total_chunks_z : int   = 0
+
+const CHUNK_RANGE : int = 2  # hide foliage beyond this many chunks
+
 # ---------------------------------------------------------------------------
 func _ready() -> void:
 	pass
+
+func _process(_delta: float) -> void:
+	if _chunk_nodes.is_empty() or not _wg:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if not cam:
+		return
+	var cam_pos : Vector3 = cam.global_position
+	var cam_cx  : int     = int(cam_pos.x / 128.0)
+	var cam_cz  : int     = int(cam_pos.z / 128.0)
+
+	for cz in _total_chunks_z:
+		for cx in _total_chunks_x:
+			var node : Node3D = _chunk_nodes[cz * _total_chunks_x + cx]
+			if node == null:
+				continue
+			var dist : int = maxi(abs(cx - cam_cx), abs(cz - cam_cz))
+			node.visible = dist <= CHUNK_RANGE
 
 func set_wg(wg: Node3D) -> void:
 	print("[FoliageSpawner] Initialising...")
@@ -72,8 +97,8 @@ func set_wg(wg: Node3D) -> void:
 	_map_image.convert(Image.FORMAT_RGBA8)
 	_map_w = _map_image.get_width()
 	_map_h = _map_image.get_height()
-	_world_w = float(_map_w * 4) * 128.0
-	_world_h = float(_map_h * 4) * 128.0
+	_world_w = float(_map_w) * 128.0
+	_world_h = float(_map_h) * 128.0
 	print("[FoliageSpawner] Map %dx%d, world %.0fx%.0f" % [_map_w, _map_h, _world_w, _world_h])
 
 	_load_meshes()
@@ -109,6 +134,14 @@ func _sample_biome_at(wx: float, wz: float) -> String:
 
 # ---------------------------------------------------------------------------
 func _load_meshes() -> void:
+	var tex := load(FOLIAGE_TEXTURE) as Texture2D
+	if tex:
+		_foliage_material = StandardMaterial3D.new()
+		_foliage_material.albedo_texture = tex
+		_foliage_material.transparency   = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	else:
+		push_warning("[FoliageSpawner] Could not load texture: " + FOLIAGE_TEXTURE)
+
 	_meshes.resize(FOLIAGE_MESHES.size())
 	for i in FOLIAGE_MESHES.size():
 		var packed : PackedScene = load(FOLIAGE_MESHES[i])
@@ -120,6 +153,9 @@ func _load_meshes() -> void:
 		var mi : MeshInstance3D = _find_mesh_instance(inst)
 		if mi and mi.mesh:
 			_meshes[i] = mi.mesh
+			if _foliage_material:
+				for s in mi.mesh.get_surface_count():
+					mi.mesh.surface_set_material(s, _foliage_material)
 		else:
 			push_warning("[FoliageSpawner] No MeshInstance3D in: " + FOLIAGE_MESHES[i])
 			_meshes[i] = null
@@ -142,8 +178,11 @@ func _place_all_foliage() -> void:
 		return
 
 	var chunk_size : float = 128.0
-	var total_chunks_x : int = _map_w * 4
-	var total_chunks_z : int = _map_h * 4
+	var total_chunks_x : int = _map_w
+	var total_chunks_z : int = _map_h
+	_total_chunks_x = total_chunks_x
+	_total_chunks_z = total_chunks_z
+	_chunk_nodes.resize(total_chunks_x * total_chunks_z)
 	print("[FoliageSpawner] Placing foliage across %dx%d chunks..." % [total_chunks_x, total_chunks_z])
 
 	var rng := RandomNumberGenerator.new()
@@ -242,7 +281,7 @@ func _place_chunk_foliage(cx: int, cz: int, chunk_size: float,
 		t = t.rotated(Vector3.UP, rot)
 		t = t.scaled(Vector3(sc, sc, sc))
 		t.origin = Vector3(lx, height, lz)
-
+		
 		if not transforms.has(idx):
 			transforms[idx] = []
 		transforms[idx].append(t)
@@ -253,6 +292,7 @@ func _place_chunk_foliage(cx: int, cz: int, chunk_size: float,
 	var chunk_node := Node3D.new()
 	chunk_node.position = Vector3(ox, 0.0, oz)
 	add_child(chunk_node)
+	_chunk_nodes[cz * _total_chunks_x + cx] = chunk_node
 
 	var count : int = 0
 	for idx in transforms:

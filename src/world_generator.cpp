@@ -2,12 +2,10 @@
 
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
-#include <godot_cpp/classes/box_shape3d.hpp>
+#include <godot_cpp/classes/concave_polygon_shape3d.hpp>
 #include <godot_cpp/classes/collision_shape3d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
-#include <godot_cpp/classes/camera3d.hpp>
-#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/thread.hpp>
 #include <godot_cpp/classes/mutex.hpp>
 #include <godot_cpp/classes/os.hpp>
@@ -69,9 +67,9 @@ struct FbmParams {
     float persistence;
 };
 
-static constexpr FbmParams FBM_PLAINS = { 5, 0.00035f, 2.0f, 0.50f };
-static constexpr FbmParams FBM_FOOT   = { 6, 0.00025f, 2.2f, 0.52f };
-static constexpr FbmParams FBM_MTN    = { 8, 0.00012f, 2.4f, 0.68f };
+static constexpr FbmParams FBM_PLAINS   = { 5, 0.0014f, 2.0f, 0.50f };
+static constexpr FbmParams FBM_FOOT     = { 6, 0.0010f, 2.2f, 0.52f };
+static constexpr FbmParams FBM_MTN      = { 8, 0.0005f, 2.4f, 0.68f };
 
 // ============================================================================
 // Simplex noise
@@ -171,14 +169,15 @@ void WorldGenerator::_ready(){
     load_map_image();
     build_biome_map();
     setup_material();
-    generate_all_chunks();
 
-    // Start background worker thread
-    work_mutex  = memnew(Mutex);
-    result_mutex= memnew(Mutex);
+    // Start worker thread first so it can process chunks immediately
+    work_mutex   = memnew(Mutex);
+    result_mutex = memnew(Mutex);
     thread_running.store(true);
     worker_thread = memnew(Thread);
     worker_thread->start(Callable(this, "_thread_func"));
+
+    generate_all_chunks();
 }
 
 void WorldGenerator::_exit_tree(){
@@ -191,11 +190,15 @@ void WorldGenerator::_exit_tree(){
 
 void WorldGenerator::_bind_methods(){
     ClassDB::bind_method(D_METHOD("set_map_image_path","path"),&WorldGenerator::set_map_image_path);
-    ClassDB::bind_method(D_METHOD("get_map_image_path"),&WorldGenerator::get_map_image_path);
-    ClassDB::bind_method(D_METHOD("set_seed","seed"),&WorldGenerator::set_seed);
-    ClassDB::bind_method(D_METHOD("get_seed"),&WorldGenerator::get_seed);
-    ClassDB::bind_method(D_METHOD("get_height_at","wx","wz"),&WorldGenerator::get_height_at);
-    ClassDB::bind_method(D_METHOD("_thread_func"),&WorldGenerator::_thread_func);
+    ClassDB::bind_method(D_METHOD("get_map_image_path"),       &WorldGenerator::get_map_image_path);
+    ClassDB::bind_method(D_METHOD("set_seed","seed"),          &WorldGenerator::set_seed);
+    ClassDB::bind_method(D_METHOD("get_seed"),                 &WorldGenerator::get_seed);
+    ClassDB::bind_method(D_METHOD("get_height_at","wx","wz"),  &WorldGenerator::get_height_at);
+    ClassDB::bind_method(D_METHOD("_thread_func"),             &WorldGenerator::_thread_func);
+    ClassDB::bind_method(D_METHOD("set_camera_position","x","y","z","fx","fy","fz"),
+                                                               &WorldGenerator::set_camera_position);
+    ClassDB::bind_method(D_METHOD("get_chunks_pending"),       &WorldGenerator::get_chunks_pending);
+    ClassDB::bind_method(D_METHOD("get_chunks_total"),         &WorldGenerator::get_chunks_total);
     ADD_PROPERTY(PropertyInfo(Variant::STRING,"map_image_path",PROPERTY_HINT_FILE,"*.png"),
                  "set_map_image_path","get_map_image_path");
     ADD_PROPERTY(PropertyInfo(Variant::INT,"seed"),"set_seed","get_seed");
@@ -360,15 +363,19 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     float n_ridge2=fbm_ridged(wx,wz,FBM_MTN,seed+31337);
     float mtn_noise=n_ridge*0.7f+n_ridge2*0.3f;
 
-    // Domain warping — offset the mountain noise input by another noise sample
-    // This breaks up the regularity and creates dramatic overhanging ridges
-    float warp_x = fbm(wx + 300.0f, wz, FBM_MTN, seed + 99991) * 200.0f;
-    float warp_z = fbm(wx, wz + 300.0f, FBM_MTN, seed + 88883) * 200.0f;
+    // Domain warping — reduced amplitude
+    float warp_x = fbm(wx + 300.0f, wz, FBM_MTN, seed + 99991) * 80.0f;
+    float warp_z = fbm(wx, wz + 300.0f, FBM_MTN, seed + 88883) * 80.0f;
     float mtn_warped = fbm_ridged(wx + warp_x, wz + warp_z, FBM_MTN, seed + 24571);
     mtn_noise = mtn_noise * 0.5f + mtn_warped * 0.5f;
 
+    // Flatten peaks — compress values near 1.0 into traversable plateaus
+    mtn_noise = std::max(0.0f, std::min(1.0f, mtn_noise));
+    float peak_flatten = 0.65f;
+    mtn_noise = mtn_noise / (mtn_noise + peak_flatten * (1.0f - mtn_noise));
+
     float noise=n_base*(sw_pla+sw_for)
-            +(n_base*0.5f+n_foot*0.5f)*sw_foot
+            +(n_base*0.25f+n_foot*0.75f)*sw_foot
             +(n_base*0.05f+mtn_noise*0.95f)*sw_mtn;
     noise=std::max(0.0f,std::min(1.0f,noise));
 
@@ -392,8 +399,25 @@ float WorldGenerator::get_height_at(float wx,float wz) const{
     return compute_height(wx,wz,u,v);
 }
 
+// Called by player.gd each physics frame — no-op here, spawners use viewport camera
+void WorldGenerator::set_camera_position(float,float,float,float,float,float){}
+
+// Returns how many chunks still have no mesh applied yet
+int WorldGenerator::get_chunks_pending() const{
+    int pending=0;
+    for(const ChunkData &cd:chunk_data){
+        if(!cd.built) ++pending;
+    }
+    return pending;
+}
+
+int WorldGenerator::get_chunks_total() const{
+    return (int)chunk_data.size();
+}
+
 // ============================================================================
-// Initial world generation — all chunks at LOD_LOW on main thread
+// Initial world generation
+// Creates all MeshInstance3D nodes instantly, queues mesh building to worker
 // ============================================================================
 void WorldGenerator::generate_all_chunks(){
     if(biome_map.empty()) return;
@@ -401,97 +425,82 @@ void WorldGenerator::generate_all_chunks(){
     total_chunks_z=map_h*CHUNKS_PER_PIXEL;
     int total=total_chunks_x*total_chunks_z;
     chunk_data.resize(total);
-    UtilityFunctions::print("[WG] Generating ",total," chunks at LOD_LOW...");
+    UtilityFunctions::print("[WG] Creating ",total," chunk nodes...");
 
+    int spawn_cx=total_chunks_x/2, spawn_cz=total_chunks_z/2;
+
+    // Create all nodes on main thread — no mesh yet
     for(int cz=0;cz<total_chunks_z;++cz){
         for(int cx=0;cx<total_chunks_x;++cx){
             int idx=chunk_index(cx,cz);
             ChunkData &cd=chunk_data[idx];
-            cd.cx=cx; cd.cz=cz; cd.lod=LOD_LOW;
-            cd.rebuild_queued=false;
-
+            cd.cx=cx; cd.cz=cz; cd.built=false; cd.body=nullptr;
             cd.mi=memnew(MeshInstance3D);
-            cd.mi->set_mesh(build_chunk_mesh(cx,cz,LOD_VERTS[LOD_LOW]));
-            cd.mi->set_surface_override_material(0,terrain_material);
             cd.mi->set_position(Vector3((float)cx*CHUNK_SIZE,0,(float)cz*CHUNK_SIZE));
             add_child(cd.mi);
-            cd.body=nullptr;
         }
     }
-    UtilityFunctions::print("[WG] World generated. LOD will upgrade near camera.");
+
+    // Sort chunks nearest to spawn first so player has ground quickly
+    struct SI{int cx,cz,d;};
+    std::vector<SI> items; items.reserve(total);
+    for(int cz=0;cz<total_chunks_z;++cz)
+        for(int cx=0;cx<total_chunks_x;++cx)
+            items.push_back({cx,cz,std::max(abs(cx-spawn_cx),abs(cz-spawn_cz))});
+    std::sort(items.begin(),items.end(),[](const SI&a,const SI&b){return a.d<b.d;});
+
+    work_mutex->lock();
+    for(auto &it:items) work_queue.push({it.cx,it.cz});
+    work_mutex->unlock();
+
+    UtilityFunctions::print("[WG] ",total," chunks queued for background build.");
 }
 
 // ============================================================================
-// LOD helpers
+// Apply a finished chunk result on the main thread
 // ============================================================================
-LodLevel WorldGenerator::lod_for_dist(int dist) const{
-    if(dist<=LOD_DIST[LOD_HIGH])   return LOD_HIGH;
-    if(dist<=LOD_DIST[LOD_MEDIUM]) return LOD_MEDIUM;
-    return LOD_LOW;
-}
-
-void WorldGenerator::apply_chunk_lod(ChunkData &cd, LodLevel lod, Ref<ArrayMesh> mesh){
+void WorldGenerator::apply_chunk(ChunkData &cd, Ref<ArrayMesh> mesh,
+                                  const PackedVector3Array &faces){
     cd.mi->set_mesh(mesh);
+    cd.mi->set_surface_override_material(0,terrain_material);
 
-    if(lod==LOD_HIGH && cd.body==nullptr){
-        cd.body=memnew(StaticBody3D);
-        Ref<BoxShape3D> box=memnew(BoxShape3D);
-        box->set_size(Vector3(CHUNK_SIZE,1.0f,CHUNK_SIZE));
+    if(cd.body==nullptr && faces.size()>0){
+        Ref<ConcavePolygonShape3D> shape=memnew(ConcavePolygonShape3D);
+        shape->set_faces(faces);
         CollisionShape3D *col=memnew(CollisionShape3D);
-        col->set_shape(box);
-        col->set_position(Vector3(CHUNK_SIZE*0.5f,-0.5f,CHUNK_SIZE*0.5f));
+        col->set_shape(shape);
+        cd.body=memnew(StaticBody3D);
         cd.body->add_child(col);
         cd.body->set_position(Vector3((float)cd.cx*CHUNK_SIZE,0,(float)cd.cz*CHUNK_SIZE));
         add_child(cd.body);
-    } else if(lod!=LOD_HIGH && cd.body!=nullptr){
-        cd.body->queue_free();
-        cd.body=nullptr;
     }
 
-    cd.lod=lod;
-    cd.rebuild_queued=false;
+    cd.built=true;
 }
 
 // ============================================================================
-// Threading
+// Threading — single quality, no LOD
 // ============================================================================
-void WorldGenerator::_push_work(int cx,int cz,LodLevel lod){
-    work_mutex->lock();
-    MeshWorkItem item;
-    item.cx=cx; item.cz=cz;
-    item.vps=LOD_VERTS[(int)lod];
-    item.lod=lod;
-    work_queue.push(item);
-    work_mutex->unlock();
-}
-
 void WorldGenerator::_thread_func(){
     while(thread_running.load()){
-        // Grab a work item
         work_mutex->lock();
         bool has_work=!work_queue.empty();
         MeshWorkItem item;
-        if(has_work){
-            item=work_queue.front();
-            work_queue.pop();
-        }
+        if(has_work){ item=work_queue.front(); work_queue.pop(); }
         work_mutex->unlock();
 
-        if(!has_work){
-            // Nothing to do — sleep briefly to avoid spinning
-            OS::get_singleton()->delay_usec(1000); // 1ms
-            continue;
-        }
+        if(!has_work){ OS::get_singleton()->delay_usec(1000); continue; }
 
-        // Build the mesh — pure math, safe on background thread
-        Ref<ArrayMesh> mesh=build_chunk_mesh(item.cx,item.cz,item.vps);
+        // Build mesh and collision faces on worker thread — pure math, no scene access
+        Ref<ArrayMesh> mesh=build_chunk_mesh(item.cx,item.cz);
+        PackedVector3Array faces;
+        if(mesh.is_valid()) faces=mesh->get_faces();
 
-        // Push result
         result_mutex->lock();
-        MeshResult result;
-        result.cx=item.cx; result.cz=item.cz;
-        result.lod=item.lod; result.mesh=mesh;
-        result_queue.push(result);
+        MeshResult r;
+        r.cx=item.cx; r.cz=item.cz;
+        r.mesh=mesh; r.collision_faces=faces;
+        result_queue.push(r);
         result_mutex->unlock();
     }
 }
@@ -507,9 +516,8 @@ void WorldGenerator::_apply_results(){
         int idx=chunk_index(r.cx,r.cz);
         if(idx>=0 && idx<(int)chunk_data.size()){
             ChunkData &cd=chunk_data[idx];
-            // Only apply if this is still the LOD we wanted
-            if(cd.pending_lod==r.lod){
-                apply_chunk_lod(cd,r.lod,r.mesh);
+            if(!cd.built){
+                apply_chunk(cd,r.mesh,r.collision_faces);
             }
         }
 
@@ -520,45 +528,17 @@ void WorldGenerator::_apply_results(){
 }
 
 // ============================================================================
-// _process — LOD detection on main thread, mesh building on worker thread
+// _process — just drain the result queue each frame
 // ============================================================================
 void WorldGenerator::_process(double /*delta*/){
-    if(chunk_data.empty()) return;
-
-    // Apply any finished meshes from the worker thread
-    _apply_results();
-
-    Camera3D *cam=get_viewport()->get_camera_3d();
-    if(!cam) return;
-
-    Vector3 cam_pos=cam->get_global_position();
-    Vector2i cam_chunk=Vector2i(
-        (int)floorf(cam_pos.x/CHUNK_SIZE),
-        (int)floorf(cam_pos.z/CHUNK_SIZE));
-
-    if(cam_chunk==last_cam_chunk) return;
-    last_cam_chunk=cam_chunk;
-
-    // Check all chunks for LOD changes — only queue work if needed
-    for(int cz=0;cz<total_chunks_z;++cz){
-        for(int cx=0;cx<total_chunks_x;++cx){
-            int dist=std::max(abs(cx-cam_chunk.x),abs(cz-cam_chunk.y));
-            LodLevel wanted=lod_for_dist(dist);
-            ChunkData &cd=chunk_data[chunk_index(cx,cz)];
-
-            if(cd.lod!=wanted && !cd.rebuild_queued){
-                cd.pending_lod=wanted;
-                cd.rebuild_queued=true;
-                _push_work(cx,cz,wanted);
-            }
-        }
-    }
+    if(!chunk_data.empty()) _apply_results();
 }
 
 // ============================================================================
 // Mesh building — called from worker thread, no scene tree access
 // ============================================================================
-Ref<ArrayMesh> WorldGenerator::build_chunk_mesh(int cx,int cz,int vps){
+Ref<ArrayMesh> WorldGenerator::build_chunk_mesh(int cx,int cz){
+    const int   vps =MESH_VPS;
     const int   Q   =vps-1;
     const float STP =CHUNK_SIZE/(float)Q;
     const float ox  =(float)cx*CHUNK_SIZE;

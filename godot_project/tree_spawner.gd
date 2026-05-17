@@ -6,36 +6,45 @@ extends Node3D
 # Trees per 128x128 chunk
 # ---------------------------------------------------------------------------
 const DENSITY := {
-	"plains":    5,
-	"forest":    150,
-	"foothills": 32,
+	"plains":    2,
+	"forest":    80,
+	"foothills": 20,
 }
 
-const SCALE_MIN := 0.7
-const SCALE_MAX := 1.3
+const SCALE_MIN := 2
+const SCALE_MAX := 8
 
 const TREE_VISIBILITY_RANGE  : float = 1024.0
 const TREE_VISIBILITY_MARGIN : float = 128.0
 
 const TREE_MESHES := [
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-01-1-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-01-2-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-01-3-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-01-4-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-02-1-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-02-2-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-02-3-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-02-4-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-03-1-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-03-2-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-03-3-mesh.tscn",
-	"res://addons/daggerworld/shapespark-low-poly-exterior-plants/meshes/tree-03-4-mesh.tscn",
+	"res://addons/trees/FBX/Tree_temp_climate_001.fbx",  # 0
+	"res://addons/trees/FBX/Tree_temp_climate_002.fbx",  # 1
+	"res://addons/trees/FBX/Tree_temp_climate_003.fbx",  # 2
+	"res://addons/trees/FBX/Tree_temp_climate_004.fbx",  # 3
+	"res://addons/trees/FBX/Tree_temp_climate_005.fbx",  # 4
+	"res://addons/trees/FBX/Tree_temp_climate_006.fbx",  # 5
+	"res://addons/trees/FBX/Tree_temp_climate_007.fbx",  # 6
+	"res://addons/trees/FBX/Tree_temp_climate_008.fbx",  # 7
+	"res://addons/trees/FBX/Tree_temp_climate_009.fbx",  # 8
+	"res://addons/trees/FBX/Tree_temp_climate_010.fbx",  # 9
+	"res://addons/trees/FBX/Tree_temp_climate_011.fbx",  # 10
+	"res://addons/trees/FBX/Tree_temp_climate_012.fbx",  # 11
+	"res://addons/trees/FBX/Tree_temp_climate_013.fbx",  # 12
+	"res://addons/trees/FBX/Tree_temp_climate_014.fbx",  # 13
+	"res://addons/trees/FBX/Tree_temp_climate_015.fbx",  # 14
+	"res://addons/trees/FBX/Tree_temp_climate_016.fbx",  # 15
+	"res://addons/trees/FBX/Tree_temp_climate_017.fbx",  # 16
+	"res://addons/trees/FBX/Tree_temp_climate_018.fbx",  # 17
+	"res://addons/trees/FBX/Tree_temp_climate_019.fbx",  # 18
+	"res://addons/trees/FBX/Tree_temp_climate_020.fbx",  # 19
+	"res://addons/trees/FBX/Tree_temp_climate_021.fbx",  # 20
 ]
 
 const BIOME_TREE_POOL := {
-	"plains":    [0, 1, 2, 3],
-	"forest":    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-	"foothills": [4, 5, 6, 7, 8, 9, 10, 11],
+	"plains":    [0, 1, 2, 3, 4, 5],
+	"forest":    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+	"foothills": [6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
 }
 
 var _wg        : Node3D = null
@@ -46,9 +55,34 @@ var _map_h     : int = 0
 var _world_w   : float = 0.0
 var _world_h   : float = 0.0
 
+# chunk_nodes[cz * total_chunks_x + cx] = Node3D
+var _chunk_nodes    : Array    = []
+var _total_chunks_x : int      = 0
+var _total_chunks_z : int      = 0
+
+const CHUNK_RANGE : int = 5  # hide trees beyond this many chunks
+
 # ---------------------------------------------------------------------------
 func _ready() -> void:
 	pass
+
+func _process(_delta: float) -> void:
+	if _chunk_nodes.is_empty() or not _wg:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if not cam:
+		return
+	var cam_pos   : Vector3 = cam.global_position
+	var cam_cx    : int     = int(cam_pos.x / 128.0)
+	var cam_cz    : int     = int(cam_pos.z / 128.0)
+
+	for cz in _total_chunks_z:
+		for cx in _total_chunks_x:
+			var node : Node3D = _chunk_nodes[cz * _total_chunks_x + cx]
+			if node == null:
+				continue
+			var dist : int = maxi(abs(cx - cam_cx), abs(cz - cam_cz))
+			node.visible = dist <= CHUNK_RANGE
 
 func set_wg(wg : Node3D) -> void:
 	print("[TreeSpawner] Initialising...")
@@ -62,8 +96,8 @@ func set_wg(wg : Node3D) -> void:
 	_map_image.convert(Image.FORMAT_RGBA8)
 	_map_w = _map_image.get_width()
 	_map_h = _map_image.get_height()
-	_world_w = float(_map_w * 4) * 128.0
-	_world_h = float(_map_h * 4) * 128.0
+	_world_w = float(_map_w) * 128.0
+	_world_h = float(_map_h) * 128.0
 	print("[TreeSpawner] Map %dx%d, world %.0fx%.0f" % [_map_w, _map_h, _world_w, _world_h])
 
 	_load_meshes()
@@ -100,8 +134,22 @@ func _sample_biome_at(wx: float, wz: float) -> String:
 func _approximate_height_at(wx: float, wz: float) -> float:
 	return _wg.get_height_at(wx, wz)
 
+const TREE_TEXTURE : String = "res://addons/trees/FBX/T_Trees_temp_climate.png"
+
+# Shared material applied to all tree meshes
+var _tree_material : StandardMaterial3D = null
+
 # ---------------------------------------------------------------------------
 func _load_meshes() -> void:
+	# Build shared material from the texture atlas
+	var tex := load(TREE_TEXTURE) as Texture2D
+	if tex:
+		_tree_material = StandardMaterial3D.new()
+		_tree_material.albedo_texture = tex
+		_tree_material.transparency   = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	else:
+		push_warning("[TreeSpawner] Could not load tree texture: " + TREE_TEXTURE)
+
 	_meshes.resize(TREE_MESHES.size())
 	for i in TREE_MESHES.size():
 		var packed : PackedScene = load(TREE_MESHES[i])
@@ -113,6 +161,10 @@ func _load_meshes() -> void:
 		var mi : MeshInstance3D = _find_mesh_instance(inst)
 		if mi and mi.mesh:
 			_meshes[i] = mi.mesh
+			# Apply our material to all surfaces
+			if _tree_material:
+				for s in mi.mesh.get_surface_count():
+					mi.mesh.surface_set_material(s, _tree_material)
 		else:
 			push_warning("[TreeSpawner] No MeshInstance3D in: " + TREE_MESHES[i])
 			_meshes[i] = null
@@ -135,8 +187,11 @@ func _place_all_trees() -> void:
 		return
 
 	var chunk_size : float = 128.0
-	var total_chunks_x : int = _map_w * 4
-	var total_chunks_z : int = _map_h * 4
+	var total_chunks_x : int = _map_w
+	var total_chunks_z : int = _map_h 
+	_total_chunks_x = total_chunks_x
+	_total_chunks_z = total_chunks_z
+	_chunk_nodes.resize(total_chunks_x * total_chunks_z)
 	print("[TreeSpawner] Placing trees across %dx%d chunks..." % [total_chunks_x, total_chunks_z])
 
 	var rng := RandomNumberGenerator.new()
@@ -233,6 +288,7 @@ func _place_chunk_trees(cx: int, cz: int, chunk_size: float,
 		var rot_y : float = rng.randf() * TAU
 
 		var t := Transform3D()
+		t = t.rotated(Vector3.RIGHT, -PI / 2.0)
 		t = t.rotated(Vector3.UP, rot_y)
 		t = t.scaled(Vector3(sc, sc, sc))
 		t.origin = Vector3(lx, height, lz)
@@ -247,6 +303,7 @@ func _place_chunk_trees(cx: int, cz: int, chunk_size: float,
 	var chunk_node := Node3D.new()
 	chunk_node.position = Vector3(ox, 0.0, oz)
 	add_child(chunk_node)
+	_chunk_nodes[cz * _total_chunks_x + cx] = chunk_node
 
 	var tree_count : int = 0
 	for tree_idx in transforms:
