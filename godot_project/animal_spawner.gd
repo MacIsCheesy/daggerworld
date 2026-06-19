@@ -8,23 +8,31 @@ const BASE        : String = "res://addons/animals/"
 const TEXTURE_PATH: String = BASE + "wild_animals_map.png"
 
 const ANIMAL_MESHES := {
-	"bear": BASE + "bear.fbx",
-	"boar": BASE + "boar.fbx",
-	"deer_1": BASE + "deer_1.fbx",
-	"deer_2": BASE + "deer_2.fbx",
-	"wolf": BASE + "wolf.fbx",
+	"bear":  BASE + "bear.tscn",
+	"boar":  BASE + "boar.tscn",
+	"deer1": BASE + "deer_1.tscn",
+	"deer2": BASE + "deer_2.tscn",
+	"wolf":  BASE + "wolf.tscn",
+}
+
+const ANIMAL_SCRIPTS := {
+	"bear":  "",               # no AI yet
+	"boar":  "res://boar.gd",
+	"deer1": "res://deer.gd",
+	"deer2": "res://deer.gd",
+	"wolf":  "res://wolf.gd",
 }
 
 # [biome, count_min, count_max, types]
 const SPAWN_RULES : Array = [
-	# Bears — solo in mountains and forests
-	{ "biomes": ["mountain", "forest"], "min": 1, "max": 1, "types": ["bear"],         "density": 1 },
-	# Wolves — clusters in forests and plains
-	{ "biomes": ["forest", "plains"],   "min": 3, "max": 5, "types": ["wolf"],         "density": 2 },
-	# Deer — pairs in forests and plains
-	{ "biomes": ["forest", "plains"],   "min": 2, "max": 2, "types": ["deer_1","deer_2"],"density": 2 },
-	# Boars — packs in forests
-	{ "biomes": ["forest"],             "min": 3, "max": 6, "types": ["boar"],         "density": 2 },
+	# Bears — solo in mountains and forests, rare
+	{ "biomes": ["mountain", "forest"], "min": 1, "max": 1, "types": ["bear"],          "chance": 15 },
+	# Wolves — clusters in forests and plains, uncommon
+	{ "biomes": ["forest", "plains"],   "min": 3, "max": 5, "types": ["wolf"],          "chance": 25 },
+	# Deer — pairs in forests and plains, common
+	{ "biomes": ["forest", "plains"],   "min": 2, "max": 2, "types": ["deer1","deer2"], "chance": 40 },
+	# Boars — packs in forests, uncommon
+	{ "biomes": ["forest"],             "min": 3, "max": 6, "types": ["boar"],          "chance": 25 },
 ]
 
 var _wg            : Node3D      = null
@@ -168,9 +176,8 @@ func _place_chunk(cx: int, cz: int) -> int:
 		if not biome in rule_biomes:
 			continue
 
-		# Each rule has a density — roll once per density to decide if this
-		# chunk gets a group from this rule at all
-		if rng.randi() % (10 / rule["density"]) != 0:
+		# Roll against spawn chance (0-100)
+		if rng.randi() % 100 >= rule["chance"]:
 			continue
 
 		var count : int = rng.randi_range(rule["min"], rule["max"])
@@ -179,9 +186,10 @@ func _place_chunk(cx: int, cz: int) -> int:
 		# Place the group near a random point in the chunk
 		var group_cx : float = rng.randf_range(10.0, 118.0)
 		var group_cz : float = rng.randf_range(10.0, 118.0)
+		var group_center := Vector3(ox + group_cx, 0.0, oz + group_cz)
+		group_center.y = _wg.get_height_at(group_center.x, group_center.z)
 
 		for _i in count:
-			# Scatter individuals within 8 units of the group center
 			var lx : float = clampf(group_cx + rng.randf_range(-8.0, 8.0), 2.0, 126.0)
 			var lz : float = clampf(group_cz + rng.randf_range(-8.0, 8.0), 2.0, 126.0)
 			var h  : float = _wg.get_height_at(ox + lx, oz + lz)
@@ -193,11 +201,27 @@ func _place_chunk(cx: int, cz: int) -> int:
 			if mesh == null:
 				continue
 
-			var mi := MeshInstance3D.new()
-			mi.mesh = mesh
-			mi.position = Vector3(lx, h, lz)
-			mi.rotation_degrees.y = rng.randf() * 360.0
-			chunk_node.add_child(mi)
+			var script_path : String = ANIMAL_SCRIPTS.get(anim_type, "")
+			if script_path != "":
+				# Spawn as a Node3D with the AI script, mesh as child
+				var animal_node := Node3D.new()
+				animal_node.set_script(load(script_path))
+				animal_node.position = Vector3(lx, h, lz)
+				animal_node.rotation_degrees.y = rng.randf() * 360.0
+				chunk_node.add_child(animal_node)
+				var mi := MeshInstance3D.new()
+				mi.mesh = mesh
+				mi.rotation_degrees.y = 90.0
+				animal_node.add_child(mi)
+				# Setup AI references — call deferred so _ready runs first
+				animal_node.call_deferred("setup", group_center, _wg)
+			else:
+				# No AI — plain MeshInstance3D (bears for now)
+				var mi := MeshInstance3D.new()
+				mi.mesh = mesh
+				mi.rotation_degrees.y = 90.0
+				mi.position = Vector3(lx, h, lz)
+				chunk_node.add_child(mi)
 			placed += 1
 
 	if placed == 0:

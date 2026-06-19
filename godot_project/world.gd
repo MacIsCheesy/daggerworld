@@ -45,6 +45,23 @@ func _ready() -> void:
 	player.set_physics_process(false)
 	loading.world_loaded.connect(func(): player.set_physics_process(true))
 
+	# If returning from a dungeon, place the player back next to the tower
+	if GameState.has_return_position:
+		player.global_position = GameState.return_position + Vector3(0, 2, 3)
+		player._spawn_pos      = player.global_position
+		GameState.has_return_position = false
+
+	# Tower spawner — dungeon entrances
+	var towers := preload("res://tower_spawner.gd").new()
+	towers.name = "TowerSpawner"
+	add_child(towers)
+	towers.set_wg(gen)
+
+	# Tower interaction — door prompt + entering
+	var interaction := preload("res://tower_interaction.gd").new()
+	player.add_child(interaction)
+	interaction.setup(player, player.camera, towers)
+
 	# HUD
 	var hud := preload("res://hud.gd").new()
 	add_child(hud)
@@ -58,18 +75,44 @@ func _ready() -> void:
 	stats_screen.set_stats(stats)
 	player.set_stats_screen(stats_screen)
 
+	# Inventory + inventory screen (Tab key)
+	var inventory := preload("res://inventory.gd").new()
+	add_child(inventory)
+	player.set_inventory(inventory)
+
+	var inventory_screen := preload("res://inventory_screen.gd").new()
+	add_child(inventory_screen)
+	inventory_screen.set_inventory(inventory)
+	inventory_screen.set_stats_screen(stats_screen)
+	player.set_inventory_screen(inventory_screen)
+
 	# Death screen
 	var death_screen := preload("res://death_screen.gd").new()
 	add_child(death_screen)
 	player.set_death_screen(death_screen)
 
 func _setup_environment() -> void:
+	# Load the HDRI panorama as the sky
+	var hdri := load("res://addons/Skybox/autumn_field_puresky_4k.exr") as Texture2D
+
+	var sky_mat := PanoramaSkyMaterial.new()
+	if hdri:
+		sky_mat.panorama = hdri
+
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+
 	var env := Environment.new()
-	env.background_mode      = Environment.BG_COLOR
-	env.background_color     = Color(0.52, 0.70, 0.88)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color  = Color(0.42, 0.50, 0.62)
-	env.ambient_light_energy = 0.35
+	env.background_mode      = Environment.BG_SKY
+	env.sky                  = sky
+	# Use the sky itself for ambient lighting and reflections
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.0
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	# Tonemapping for a more natural look
+	env.tonemap_mode         = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure     = 0.1
+
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -78,6 +121,6 @@ func _setup_sun() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-38.0, -55.0, 0.0)
 	sun.light_color      = Color(0.997, 0.913, 0.571, 1.0)
-	sun.light_energy     = 1.5
+	sun.light_energy     = 1.0
 	sun.shadow_enabled   = true
 	add_child(sun)

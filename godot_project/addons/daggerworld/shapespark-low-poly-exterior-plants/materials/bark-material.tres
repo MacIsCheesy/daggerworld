@@ -1,6 +1,0 @@
-[gd_resource type="SpatialMaterial" format=2]
-
-[ext_resource type="Texture" uid="uid://l14alj7y554d" path="res://addons/daggerworld/shapespark-low-poly-exterior-plants/textures/bark.jpg" id="1"]
-
-[resource]
-albedo_texture = ExtResource( 1 )

@@ -1,0 +1,66 @@
+[gd_scene format=3 uid="uid://dukendi4okcdi"]
+
+[ext_resource type="PackedScene" uid="uid://mf7j43a3jwls" path="res://addons/Dungeon/Rooms/Large4WayRoom.fbx" id="1_ot66b"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ot66b"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_rq7ah"]
+
+[node name="Large4wayroom" unique_id=1023181137 instance=ExtResource("1_ot66b")]
+
+[node name="Light" parent="." index="1" unique_id=1003330526]
+visible = false
+
+[node name="brick wall_001" parent="." index="2" unique_id=1590895007]
+transform = Transform3D(0, -100, -2.9802322e-06, -2.9802322e-06, 0, 100, -100, 2.9802322e-06, 0, 4, 0, 4)
+
+[node name="DoorN" type="Node3D" parent="." index="3" unique_id=1391640026]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, -4)
+
+[node name="DoorS" type="Node3D" parent="." index="4" unique_id=394408938]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4)
+
+[node name="DoorE" type="Node3D" parent="." index="5" unique_id=837211291]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 4, 0, 0)
+
+[node name="DoorW" type="Node3D" parent="." index="6" unique_id=472997830]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -4, 0, 0)
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." index="7" unique_id=751346595]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" index="0" unique_id=891913602]
+transform = Transform3D(8.5, 0, 0, 0, 0.5, 0, 0, 0, 8.5, 0, -0.25, 0)
+visible = false
+shape = SubResource("BoxShape3D_ot66b")
+
+[node name="CollisionShape3D2" type="CollisionShape3D" parent="StaticBody3D" index="1" unique_id=990093129]
+transform = Transform3D(3, 0, 0, 0, 6, 0, 0, 0, 0.5, 3, 0, 4)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D3" type="CollisionShape3D" parent="StaticBody3D" index="2" unique_id=1101077894]
+transform = Transform3D(3, 0, 0, 0, 6, 0, 0, 0, 0.5, -2.6, 0, 4)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D4" type="CollisionShape3D" parent="StaticBody3D" index="3" unique_id=1746421527]
+transform = Transform3D(3, 0, 0, 0, 6, 0, 0, 0, 0.5, 3, 0, -4)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D5" type="CollisionShape3D" parent="StaticBody3D" index="4" unique_id=1766803427]
+transform = Transform3D(3, 0, 0, 0, 6, 0, 0, 0, 0.5, -2.6, 0, -4)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D6" type="CollisionShape3D" parent="StaticBody3D" index="5" unique_id=733670657]
+transform = Transform3D(-1.3113416e-07, 0, 0.5, 0, 6, 0, -3, 0, -2.1855694e-08, 4, 0, 2.6)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D7" type="CollisionShape3D" parent="StaticBody3D" index="6" unique_id=1646414390]
+transform = Transform3D(-1.3113416e-07, 0, 0.5, 0, 6, 0, -3, 0, -2.1855694e-08, 4, 0, -3)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D8" type="CollisionShape3D" parent="StaticBody3D" index="7" unique_id=2129672254]
+transform = Transform3D(-1.3113416e-07, 0, 0.5, 0, 6, 0, -3, 0, -2.1855694e-08, -4, 0, 2.6)
+shape = SubResource("BoxShape3D_rq7ah")
+
+[node name="CollisionShape3D9" type="CollisionShape3D" parent="StaticBody3D" index="8" unique_id=1323217380]
+transform = Transform3D(-1.3113416e-07, 0, 0.5, 0, 6, 0, -3, 0, -2.1855694e-08, -4, 0, -3)
+shape = SubResource("BoxShape3D_rq7ah")

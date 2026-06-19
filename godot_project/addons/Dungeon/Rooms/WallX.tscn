@@ -1,0 +1,20 @@
+[gd_scene format=3 uid="uid://be6aym6464oil"]
+
+[ext_resource type="PackedScene" uid="uid://d217dkd0liqjh" path="res://addons/Dungeon/Rooms/WallX.fbx" id="1_rfabj"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_rfabj"]
+size = Vector3(0.3232422, 3.0986938, 2.231079)
+
+[node name="WallX" unique_id=1503243559 instance=ExtResource("1_rfabj")]
+
+[node name="Light" parent="." index="1" unique_id=2061634081]
+visible = false
+
+[node name="brick wall_008" parent="." index="2" unique_id=72553590]
+transform = Transform3D(0, -100, -2.9802322e-06, -2.9802322e-06, 0, 100, -100, 2.9802322e-06, 0, 0, 0, 1)
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." index="3" unique_id=258750552]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" index="0" unique_id=1582848496]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0063476563, 1.5281408, -0.001159668)
+shape = SubResource("BoxShape3D_rfabj")

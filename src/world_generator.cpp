@@ -344,10 +344,12 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
         float t=std::max(0.0f,std::min(1.0f,(w-lo)/std::max(0.001f,hi-lo)));
         return t*t*(3.0f-2.0f*t);
     };
-    float sw_mtn =sw(w_mtn, 0.8f);
-    float sw_foot=sw(w_foot,0.6f);
-    float sw_for =sw(w_for, 0.5f);
-    float sw_pla =sw(w_pla, 0.5f);
+    // Wider bands spread each biome's influence over more horizontal distance,
+    // making the height ramps between biomes gentler without changing peak heights.
+    float sw_mtn =sw(w_mtn, 1.2f);   // was 0.8 — gentler mountain↔foothill slope
+    float sw_foot=sw(w_foot,1.0f);   // was 0.6 — gentler foothill↔plains/forest slope
+    float sw_for =sw(w_for, 0.8f);   // was 0.5
+    float sw_pla =sw(w_pla, 0.8f);   // was 0.5
     float ss=sw_mtn+sw_foot+sw_for+sw_pla;
     if(ss<0.001f) ss=1.0f;
     sw_mtn/=ss; sw_foot/=ss; sw_for/=ss; sw_pla/=ss;
@@ -369,10 +371,13 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     float mtn_warped = fbm_ridged(wx + warp_x, wz + warp_z, FBM_MTN, seed + 24571);
     mtn_noise = mtn_noise * 0.5f + mtn_warped * 0.5f;
 
-    // Flatten peaks — compress values near 1.0 into traversable plateaus
+    // Round the mountain profile into natural curved peaks.
+    // 1) clamp, 2) a smoothstep removes hard ridge creases,
+    // 3) a gentle power (<1) lifts mid-slopes so peaks are rounded domes
+    //    instead of flat plateaus with spikes.
     mtn_noise = std::max(0.0f, std::min(1.0f, mtn_noise));
-    float peak_flatten = 0.65f;
-    mtn_noise = mtn_noise / (mtn_noise + peak_flatten * (1.0f - mtn_noise));
+    mtn_noise = mtn_noise * mtn_noise * (3.0f - 2.0f * mtn_noise); // smoothstep
+    mtn_noise = powf(mtn_noise, 0.6f);                            // round the tops
 
     float noise=n_base*(sw_pla+sw_for)
             +(n_base*0.25f+n_foot*0.75f)*sw_foot
@@ -380,7 +385,9 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     noise=std::max(0.0f,std::min(1.0f,noise));
 
     float result=h_min+noise*(h_max-h_min);
-    float coast_t=smoothstep(1.0f-(w_wat/0.5f));
+    // Gentler coastline: widen the water blend so land eases down to the
+    // waterline over a larger distance instead of dropping off sharply.
+    float coast_t=smoothstep(1.0f-(w_wat/0.75f));
     result=result*coast_t+H_WATER*(1.0f-coast_t);
     return result;
 }

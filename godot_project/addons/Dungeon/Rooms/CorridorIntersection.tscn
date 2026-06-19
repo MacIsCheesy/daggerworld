@@ -1,0 +1,50 @@
+[gd_scene format=3 uid="uid://7378udytm1qp"]
+
+[ext_resource type="PackedScene" uid="uid://b232i03uiypuk" path="res://addons/Dungeon/Rooms/CorridorIntersection.fbx" id="1_vnubk"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_vnubk"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_bqat3"]
+
+[node name="CorridorIntersection" unique_id=1679557251 instance=ExtResource("1_vnubk")]
+
+[node name="Light" parent="." index="1" unique_id=818238054]
+transform = Transform3D(-0.2908648, -0.77110076, 0.56639314, -0.055189036, 0.6045247, 0.7946723, -0.95517105, 0.19988352, -0.21839127, -47.574436, 5.9038625, -1.005454)
+visible = false
+
+[node name="brick wall_017" parent="." index="2" unique_id=1555311210]
+transform = Transform3D(100, 0, 0, 0, -1.1920929e-05, 99.99999, 0, -99.99999, -1.1920929e-05, -3, 0, 1)
+
+[node name="DoorN" type="Node3D" parent="." index="3" unique_id=1267006397]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, -3)
+
+[node name="DoorS" type="Node3D" parent="." index="4" unique_id=1861414200]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+
+[node name="DoorE" type="Node3D" parent="." index="5" unique_id=1713644903]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 3, 0, 0)
+
+[node name="DoorW" type="Node3D" parent="." index="6" unique_id=226834610]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -3, 0, 0)
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." index="7" unique_id=2083545199]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" index="0" unique_id=1711381767]
+transform = Transform3D(6.5, 0, 0, 0, 0.5, 0, 0, 0, 6.5, 0, -0.25, 0)
+shape = SubResource("BoxShape3D_vnubk")
+
+[node name="CollisionShape3D2" type="CollisionShape3D" parent="StaticBody3D" index="1" unique_id=1763087677]
+transform = Transform3D(2, 0, 0, 0, 3.5, 0, 0, 0, 2, 2, 1.5, 2)
+shape = SubResource("BoxShape3D_bqat3")
+
+[node name="CollisionShape3D3" type="CollisionShape3D" parent="StaticBody3D" index="2" unique_id=640608752]
+transform = Transform3D(2, 0, 0, 0, 3.5, 0, 0, 0, 2, -2, 1.5, 2)
+shape = SubResource("BoxShape3D_bqat3")
+
+[node name="CollisionShape3D4" type="CollisionShape3D" parent="StaticBody3D" index="3" unique_id=1900033825]
+transform = Transform3D(2, 0, 0, 0, 3.5, 0, 0, 0, 2, -2, 1.5, -2)
+shape = SubResource("BoxShape3D_bqat3")
+
+[node name="CollisionShape3D5" type="CollisionShape3D" parent="StaticBody3D" index="4" unique_id=272785089]
+transform = Transform3D(2, 0, 0, 0, 3.5, 0, 0, 0, 2, 2, 1.5, -2)
+shape = SubResource("BoxShape3D_bqat3")

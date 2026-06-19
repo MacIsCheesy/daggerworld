@@ -49,6 +49,8 @@ var _is_falling    : bool    = false
 var _dead          : bool    = false
 var _spawn_pos     : Vector3 = Vector3.ZERO
 var _death_screen  : Node    = null
+var _inventory       : Node    = null
+var _inventory_screen: Node    = null
 
 const FALL_MIN_HEIGHT  : float = 6.0
 const FALL_MIN_DAMAGE  : float = 20.0
@@ -56,17 +58,11 @@ const FALL_MAX_HEIGHT  : float = 25.0
 const FALL_MAX_DAMAGE  : float = 100.0
 
 # ── Hurt effect tuning ────────────────────────────────────────────────────
-# How much the screen flashes red per point of damage (alpha per damage point)
-const HURT_ALPHA_PER_DAMAGE : float = 0.006  # increase for stronger flash
-# Maximum alpha the red overlay can reach regardless of damage
-const HURT_ALPHA_MAX        : float = 0.55   # 0.0 = invisible, 1.0 = fully red
-# How quickly the red flash fades out (alpha per second)
-const HURT_FADE_SPEED       : float = 2.5    # higher = faster fade
-# Camera shake intensity per point of damage (units of offset)
-const SHAKE_INTENSITY_PER_DAMAGE : float = 0.004  # increase for stronger shake
-# Maximum shake offset regardless of damage
-const SHAKE_MAX             : float = 0.06   # in camera-local units
-# How quickly shake decays (multiplier per second, lower = longer shake)
+const HURT_ALPHA_PER_DAMAGE : float = 0.006
+const HURT_ALPHA_MAX        : float = 0.55
+const HURT_FADE_SPEED       : float = 2.5
+const SHAKE_INTENSITY_PER_DAMAGE : float = 0.004
+const SHAKE_MAX             : float = 0.06
 const SHAKE_DECAY           : float = 8.0
 # ─────────────────────────────────────────────────────────────────────────
 
@@ -96,12 +92,15 @@ var sword_sheathed : bool            = true
 var sword_swinging : bool            = false
 var sword_animating: bool            = false
 var _sfx           : AudioStreamPlayer = null
-# True when either animation OR sound is still playing
 var _sword_busy    : bool            = false
 
 func _ready() -> void:
-	# Player input (I key to close stats) must work while game is paused
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group("player")
+
+	# Collide with every physics layer so dungeon and overworld floors both work
+	collision_layer = 0xFFFFFFFF
+	collision_mask  = 0xFFFFFFFF
 
 	col_shape = CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -119,17 +118,14 @@ func _ready() -> void:
 
 	_setup_sword()
 
-	# Audio player for sword sounds
 	_sfx = AudioStreamPlayer.new()
 	add_child(_sfx)
 	_last_pos  = global_position
 	_spawn_pos = global_position
 
-	# Hurt sound player (separate from sword sfx)
 	_sfx_hurt = AudioStreamPlayer.new()
 	add_child(_sfx_hurt)
 
-	# Red flash overlay as a CanvasLayer so it covers the full screen
 	var hurt_layer := CanvasLayer.new()
 	hurt_layer.layer = 8
 	add_child(hurt_layer)
@@ -196,8 +192,21 @@ func set_death_screen(ds : Node) -> void:
 	_death_screen = ds
 	_death_screen.respawn_requested.connect(_on_respawn)
 
+func set_inventory(inv : Node) -> void:
+	_inventory = inv
+
+func set_inventory_screen(inv_screen : Node) -> void:
+	_inventory_screen = inv_screen
+
+func _weapon_equipped() -> bool:
+	# If no inventory wired, default to allowing the sword (back-compat)
+	if _inventory == null:
+		return true
+	if "equipped" in _inventory:
+		return _inventory.equipped.get("weapon", null) != null
+	return true
+
 func _input(event: InputEvent) -> void:
-	# Block camera and gameplay input while stats screen is open
 	var stats_open : bool = _stats_screen != null and _stats_screen._is_open
 
 	if not stats_open and event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
@@ -214,11 +223,20 @@ func _input(event: InputEvent) -> void:
 		if event.keycode == KEY_K:
 			_toggle_freecam()
 		elif event.keycode == KEY_R and not freecam and not _sword_busy:
-			_toggle_sheathe()
+			# Only allow unsheathing if a weapon is equipped (or already drawn, to sheathe)
+			if not sword_sheathed or _weapon_equipped():
+				_toggle_sheathe()
 		elif event.keycode == KEY_I:
 			if _stats_screen:
 				_stats_screen.toggle()
 				if _stats_screen._is_open:
+					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+				else:
+					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+		elif event.keycode == KEY_TAB:
+			if _inventory_screen:
+				_inventory_screen.toggle()
+				if _inventory_screen._is_open:
 					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 				else:
 					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -294,6 +312,9 @@ func _swing_sword() -> void:
 	tween.parallel().tween_property(sword_node, "rotation_degrees",
 		SWORD_WINDUP_ROT, WINDUP_DURATION)
 
+	# Register the hit right as the slash begins (after windup)
+	tween.tween_callback(_do_sword_hit)
+
 	tween.tween_property(sword_node, "position",
 		SWORD_SWING_POS, SWING_DURATION) \
 		.set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
@@ -311,6 +332,42 @@ func _swing_sword() -> void:
 	tween.finished.connect(func():
 		sword_swinging = false
 		_check_busy_done())
+
+const SWORD_RANGE      : float = 2.5   # how far the sword reaches
+const SWORD_BASE_DAMAGE : float = 10.0  # base damage at strength level 1
+
+func _do_sword_hit() -> void:
+	# Raycast forward from camera; damage the first enemy within range
+	var space := get_world_3d().direct_space_state
+	var from  : Vector3 = camera.global_position
+	var to    : Vector3 = from - camera.global_transform.basis.z * SWORD_RANGE
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	query.exclude = [get_rid()]
+	query.collide_with_bodies = true
+	query.collide_with_areas  = true
+	query.collision_mask      = 0xFFFFFFFF
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return
+
+	# Walk up from the collider to find an enemy/animal with take_damage
+	var node : Node = hit["collider"]
+	while node != null:
+		if node.has_method("take_damage"):
+			node.take_damage(_sword_damage())
+			return
+		node = node.get_parent()
+
+func _sword_damage() -> float:
+	# Scale with strength skill — base + 2 per level above 1
+	var str_level : int = 1
+	if _stats and "strength_level" in _stats:
+		str_level = _stats.strength_level
+	return SWORD_BASE_DAMAGE + float(str_level - 1) * 2.0
+
+# Called by enemies when they attack the player
+func enemy_attack(amount: float) -> void:
+	_take_damage(amount)
 
 func _toggle_freecam() -> void:
 	freecam = !freecam
@@ -338,12 +395,10 @@ func _physics_process(delta: float) -> void:
 		var fwd : Vector3 = -camera.global_transform.basis.z
 		_wg.set_camera_position(gp.x, gp.y, gp.z, fwd.x, fwd.y, fwd.z)
 
-	# Fade out hurt overlay
 	if _hurt_alpha > 0.0:
 		_hurt_alpha = maxf(0.0, _hurt_alpha - HURT_FADE_SPEED * delta)
 		_hurt_overlay.color = Color(1.0, 0.0, 0.0, _hurt_alpha)
 
-	# Decay camera shake and apply random offset
 	if _shake_intensity > 0.0:
 		_shake_intensity = maxf(0.0, _shake_intensity - SHAKE_DECAY * delta * _shake_intensity)
 		_shake_offset = Vector3(
@@ -367,12 +422,10 @@ func _process_player(delta: float) -> void:
 
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-		# Record where the fall started
 		if not _is_falling:
 			_is_falling   = true
 			_fall_start_y = global_position.y
 	else:
-		# Just landed
 		if _is_falling:
 			_is_falling        = false
 			var fall_dist : float = _fall_start_y - global_position.y
@@ -412,7 +465,6 @@ func _process_player(delta: float) -> void:
 
 	move_and_slide()
 
-	# Track distance for XP
 	if _stats and is_on_floor():
 		var moved : float = global_position.distance_to(_last_pos)
 		if moved > 0.0:
@@ -423,13 +475,9 @@ func _take_damage(amount: float) -> void:
 	if _hud == null: return
 	_hud.health = max(0.0, _hud.health - amount)
 
-	# Flash overlay — alpha scales with damage
 	_hurt_alpha = minf(_hurt_alpha + amount * HURT_ALPHA_PER_DAMAGE, HURT_ALPHA_MAX)
-
-	# Camera shake — intensity scales with damage
 	_shake_intensity = minf(_shake_intensity + amount * SHAKE_INTENSITY_PER_DAMAGE, SHAKE_MAX)
 
-	# Play a random hurt sound
 	var path : String = SFX_HURT_PATHS[randi() % SFX_HURT_PATHS.size()]
 	var stream := load(path) as AudioStream
 	if stream:
@@ -441,7 +489,6 @@ func _take_damage(amount: float) -> void:
 
 func _die() -> void:
 	_dead = true
-	# Play death sound
 	var stream := load(SFX_DEATH_PATH) as AudioStream
 	if stream:
 		_sfx_hurt.stream = stream
