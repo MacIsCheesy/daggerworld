@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://yu3330ibu6da"]
+
+[ext_resource type="Script" uid="uid://cgh2irf7n5hnk" path="res://dungeon.gd" id="1_rdj1f"]
+[ext_resource type="Script" uid="uid://b73w0krj0dcqk" path="res://dungeon_generator.gd" id="2_omum4"]
+[ext_resource type="Script" uid="uid://k7yf1atd03b5" path="res://dungeon_camera.gd" id="3_noicg"]
+[ext_resource type="Script" uid="uid://bigvl65ejtv1o" path="res://dungeon_enemy_spawner.gd" id="4_orq0m"]
+
+[node name="Dungeon" type="Node3D" unique_id=1545112205]
+script = ExtResource("1_rdj1f")
+
+[node name="DungeonGenerator" type="Node3D" parent="." unique_id=1744665452]
+script = ExtResource("2_omum4")
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=1686237312]
+script = ExtResource("3_noicg")
+
+[node name="EnemySpawner" type="Node3D" parent="." unique_id=351480291]
+script = ExtResource("4_orq0m")

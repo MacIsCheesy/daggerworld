@@ -1,6 +1,27 @@
 [gd_scene format=3 uid="uid://b1ioly8athjoo"]
 
 [ext_resource type="Script" uid="uid://n2uaj1sos1h1" path="res://world.gd" id="1_a202f"]
+[ext_resource type="Script" uid="uid://d4ma1gemsrbbi" path="res://tree_spawner.gd" id="2_noarx"]
+[ext_resource type="Script" uid="uid://d22d2s367a08i" path="res://foliage_spawner.gd" id="3_a0tk4"]
+[ext_resource type="Script" uid="uid://dn3dh46ljhglj" path="res://player.gd" id="4_r3fl7"]
+[ext_resource type="Script" uid="uid://ep7f2nka0ehx" path="res://rock_spawner.gd" id="5_jka67"]
+[ext_resource type="Script" uid="uid://fwru0o23vu00" path="res://animal_spawner.gd" id="6_i5arm"]
 
 [node name="Node3D" type="Node3D" unique_id=1785589203]
 script = ExtResource("1_a202f")
+
+[node name="TreeSpawner" type="Node3D" parent="." unique_id=16560903]
+script = ExtResource("2_noarx")
+
+[node name="FoliageSpawner" type="Node3D" parent="." unique_id=2072797305]
+script = ExtResource("3_a0tk4")
+
+[node name="Player" type="CharacterBody3D" parent="." unique_id=445876194]
+up_direction = Vector3(0, 0.9998001, 0.019996002)
+script = ExtResource("4_r3fl7")
+
+[node name="RockSpawner" type="Node3D" parent="." unique_id=1932478838]
+script = ExtResource("5_jka67")
+
+[node name="AnimalSpawner" type="Node3D" parent="." unique_id=290471039]
+script = ExtResource("6_i5arm")

@@ -1,0 +1,35 @@
+[gd_scene format=3 uid="uid://dbd5ccjwctnyb"]
+
+[ext_resource type="PackedScene" uid="uid://ccie4vu4n7xwr" path="res://addons/Dungeon/Rooms/CorridorYaxis.fbx" id="1_j8rw1"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_j8rw1"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_kdw1v"]
+
+[node name="CorridorYaxis" unique_id=193356650 instance=ExtResource("1_j8rw1")]
+
+[node name="Light" parent="." index="1" unique_id=119856058]
+visible = false
+
+[node name="brick wall_016" parent="." index="2" unique_id=1396466675]
+transform = Transform3D(0, -100, -2.9802322e-06, -2.9802322e-06, 0, 100, -100, 2.9802322e-06, 0, 1, 0, 3)
+
+[node name="DoorN" type="Node3D" parent="." index="3" unique_id=375983217]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, -3)
+
+[node name="DoorS" type="Node3D" parent="." index="4" unique_id=932189435]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." index="5" unique_id=928210205]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" index="0" unique_id=262635559]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 6.5, 0, -0.25, 0)
+shape = SubResource("BoxShape3D_j8rw1")
+
+[node name="CollisionShape3D2" type="CollisionShape3D" parent="StaticBody3D" index="1" unique_id=434867124]
+transform = Transform3D(0.5, 0, 0, 0, 3, 0, 0, 0, 6.5, 1.1, 1.4, 0)
+shape = SubResource("BoxShape3D_kdw1v")
+
+[node name="CollisionShape3D3" type="CollisionShape3D" parent="StaticBody3D" index="2" unique_id=330966217]
+transform = Transform3D(0.5, 0, 0, 0, 3, 0, 0, 0, 6.5, -1.1, 1.4, 0)
+shape = SubResource("BoxShape3D_kdw1v")

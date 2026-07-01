@@ -1,0 +1,5 @@
+[gd_scene format=3 uid="uid://d3ggi1280ebuc"]
+
+[ext_resource type="PackedScene" uid="uid://by3ryr3ynubdm" path="res://addons/Animals/deer_2.fbx" id="1_ku2xr"]
+
+[node name="deer_2" unique_id=1608947320 instance=ExtResource("1_ku2xr")]

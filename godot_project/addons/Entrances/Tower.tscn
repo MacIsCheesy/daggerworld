@@ -1,0 +1,14 @@
+[gd_scene format=3 uid="uid://gcj8ud8onwsc"]
+
+[ext_resource type="PackedScene" uid="uid://bc6rkrxg1homl" path="res://addons/Entrances/Tower.fbx" id="1_h7qrv"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_6qgc7"]
+size = Vector3(4.930542, 8.747253, 4.8150024)
+
+[node name="Tower" unique_id=1154870697 instance=ExtResource("1_h7qrv")]
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." index="2" unique_id=273833557]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" index="0" unique_id=1556342675]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.01330781, 3.8736267, -0.024963379)
+shape = SubResource("BoxShape3D_6qgc7")

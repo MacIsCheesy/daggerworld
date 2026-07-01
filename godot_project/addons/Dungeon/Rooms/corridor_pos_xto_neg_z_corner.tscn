@@ -1,0 +1,17 @@
+[gd_scene format=3 uid="uid://ccybjollcre0d"]
+
+[ext_resource type="PackedScene" uid="uid://ct5kgjuio4dbg" path="res://addons/Dungeon/Rooms/CorridorPosXtoNegZCorner.fbx" id="1_iri5v"]
+
+[node name="CorridorPosXtoPosZCorner" unique_id=1120175156 instance=ExtResource("1_iri5v")]
+
+[node name="Light" parent="." index="1" unique_id=437104850]
+visible = false
+
+[node name="brick wall_012" parent="." index="2" unique_id=895326242]
+transform = Transform3D(0, -100, -2.9802322e-06, -2.9802322e-06, 0, 100, -100, 2.9802322e-06, 0, -1, 0, 1)
+
+[node name="DoorE" type="Node3D" parent="." index="3" unique_id=268648281]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 1, 0, 0)
+
+[node name="DoorN" type="Node3D" parent="." index="4" unique_id=1370481796]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, -1)

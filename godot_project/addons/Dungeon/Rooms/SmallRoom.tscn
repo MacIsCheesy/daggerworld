@@ -1,0 +1,36 @@
+[gd_scene format=3 uid="uid://2ynu2gxpga3k"]
+
+[ext_resource type="PackedScene" uid="uid://ehlorhlqmp6u" path="res://addons/Dungeon/Rooms/SmallRoom.fbx" id="1_0jpy6"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_0jpy6"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_65j02"]
+
+[node name="SmallRoom" unique_id=217962067 instance=ExtResource("1_0jpy6")]
+
+[node name="Light" parent="." index="1" unique_id=2147076752]
+visible = false
+
+[node name="floor_020" parent="." index="2" unique_id=315954649]
+transform = Transform3D(100, 0, 0, 0, -1.1920929e-05, 99.99999, 0, -99.99999, -1.1920929e-05, 0, 0, -2)
+
+[node name="Door" type="Node3D" parent="." index="3" unique_id=45531289]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2)
+
+[node name="StaticBody3D" type="StaticBody3D" parent="." index="4" unique_id=576893489]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" index="0" unique_id=1786339680]
+transform = Transform3D(4.5, 0, 0, 0, 0.5, 0, 0, 0, 4.5, 0, -0.25, 0)
+shape = SubResource("BoxShape3D_0jpy6")
+
+[node name="CollisionShape3D2" type="CollisionShape3D" parent="StaticBody3D" index="1" unique_id=1316787652]
+transform = Transform3D(4, 0, 0, 0, 3, 0, 0, 0, 0.5, 0, 1.5, -2)
+shape = SubResource("BoxShape3D_65j02")
+
+[node name="CollisionShape3D3" type="CollisionShape3D" parent="StaticBody3D" index="2" unique_id=794102749]
+transform = Transform3D(-1.7484555e-07, 0, 0.5, 0, 3, 0, -4, 0, -2.1855694e-08, -2, 1.5, 0)
+shape = SubResource("BoxShape3D_65j02")
+
+[node name="CollisionShape3D4" type="CollisionShape3D" parent="StaticBody3D" index="3" unique_id=2060396820]
+transform = Transform3D(-1.7484555e-07, 0, 0.5, 0, 3, 0, -4, 0, -2.1855694e-08, 2, 1.5, 0)
+shape = SubResource("BoxShape3D_65j02")
