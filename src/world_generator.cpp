@@ -37,21 +37,21 @@ static const Color COLOR_MOUNTAIN  = Color(0.50f, 0.53f, 0.58f, 1.0f);
 // Height ranges
 // ============================================================================
 static constexpr float H_WATER      =   0.0f;
-static constexpr float H_PLAINS_MIN =   1.0f;
+static constexpr float H_PLAINS_MIN =   5.0f;
 static constexpr float H_PLAINS_MAX =  40.0f;
 static constexpr float H_FOREST_MIN =   1.0f;
 static constexpr float H_FOREST_MAX =  40.0f;
 static constexpr float H_FOOT_MIN   =  40.0f;
 static constexpr float H_FOOT_MAX   =  90.0f;
 static constexpr float H_MTN_MIN    =  90.0f;
-static constexpr float H_MTN_MAX    = 400.0f;
+static constexpr float H_MTN_MAX    = 280.0f;
 
 // ============================================================================
 // Tuning
 // ============================================================================
 static constexpr float COAST_NOISE_BAND = 24.0f;
-static constexpr float BEACH_MAX_BLEND  = 0.30f;
-static constexpr float BEACH_MIN_BLEND  = 0.04f;
+static constexpr float BEACH_MAX_BLEND  = 0.38f;
+static constexpr float BEACH_MIN_BLEND  = 0.06f;
 static constexpr float SKIRT_DEPTH      = 80.0f;
 
 // Max results to apply per frame — keeps main thread smooth
@@ -67,9 +67,9 @@ struct FbmParams {
     float persistence;
 };
 
-static constexpr FbmParams FBM_PLAINS   = { 5, 0.0014f, 2.0f, 0.50f };
-static constexpr FbmParams FBM_FOOT     = { 6, 0.0010f, 2.2f, 0.52f };
-static constexpr FbmParams FBM_MTN      = { 8, 0.0005f, 2.4f, 0.68f };
+static constexpr FbmParams FBM_PLAINS   = { 5, 0.0014f, 2.13f, 0.50f };
+static constexpr FbmParams FBM_FOOT     = { 6, 0.0010f, 2.17f, 0.52f };
+static constexpr FbmParams FBM_MTN      = { 8, 0.0005f, 2.31f, 0.68f };
 
 // ============================================================================
 // Simplex noise
@@ -127,17 +127,25 @@ static inline float snoise(float wx,float wz,float freq,int seed){
 }
 static float fbm(float wx,float wz,const FbmParams &p,int s){
     float val=0,amp=1,freq=p.base_freq,mv=0;
+    // Rotate coordinates each octave so octaves don't align on the same axes
+    // (prevents continuous straight seams from clean grid overlap).
+    const float ca=0.8775826f, sa=0.4794255f; // cos/sin of ~0.5 rad
+    float x=wx, z=wz;
     for(int o=0;o<p.octaves;++o){
-        val+=(snoise(wx,wz,freq,s+o*3571)*0.5f+0.5f)*amp;
+        val+=(snoise(x,z,freq,s+o*3571)*0.5f+0.5f)*amp;
         mv+=amp; amp*=p.persistence; freq*=p.lacunarity;
+        float nx=x*ca - z*sa, nz=x*sa + z*ca; x=nx; z=nz;
     }
     return mv>0?val/mv:0;
 }
 static float fbm_ridged(float wx,float wz,const FbmParams &p,int s){
     float val=0,amp=1,freq=p.base_freq,mv=0;
+    const float ca=0.8775826f, sa=0.4794255f;
+    float x=wx, z=wz;
     for(int o=0;o<p.octaves;++o){
-        val+=(1.0f-fabsf(snoise(wx,wz,freq,s+o*3571)))*amp;
+        val+=(1.0f-fabsf(snoise(x,z,freq,s+o*3571)))*amp;
         mv+=amp; amp*=p.persistence; freq*=p.lacunarity;
+        float nx=x*ca - z*sa, nz=x*sa + z*ca; x=nx; z=nz;
     }
     return mv>0?val/mv:0;
 }
@@ -308,7 +316,11 @@ TerrainZone WorldGenerator::classify_vertex(float wx,float wz,float &out_sd) con
 
     float beach_n=hash2b(wx*0.03f,wz*0.03f);
     float beach_bw=BEACH_MIN_BLEND+beach_n*(BEACH_MAX_BLEND-BEACH_MIN_BLEND);
-    if((w_land-0.5f)<beach_bw) return ZONE_BEACH;
+    // Beach only forms on genuinely low ground near the waterline. Without
+    // this height guard, wide beach bands can paint sand onto hills/mountains
+    // that happen to sit near painted water on the map.
+    float bh = compute_height(wx, wz, u, v);
+    if((w_land-0.5f)<beach_bw && bh < 12.0f) return ZONE_BEACH;
 
     float wm=biome_weight(u,v,BIOME_MOUNTAIN);
     float wf=biome_weight(u,v,BIOME_FOOTHILLS);
@@ -377,7 +389,15 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     //    instead of flat plateaus with spikes.
     mtn_noise = std::max(0.0f, std::min(1.0f, mtn_noise));
     mtn_noise = mtn_noise * mtn_noise * (3.0f - 2.0f * mtn_noise); // smoothstep
-    mtn_noise = powf(mtn_noise, 0.6f);                            // round the tops
+    mtn_noise = mtn_noise * mtn_noise * (3.0f - 2.0f * mtn_noise); // again, softer ridges
+    mtn_noise = mtn_noise * mtn_noise * (3.0f - 2.0f * mtn_noise); // third pass, very soft
+    mtn_noise = powf(mtn_noise, 0.40f);                            // rounder tops
+    // Dome compression: pull the upper range toward a ceiling so summits
+    // flatten into broad rounded domes instead of pointed peaks.
+    // sqrt rounds the very top; the lerp keeps some variation so it isn't a
+    // dead-flat plateau.
+    float domed = sqrtf(mtn_noise);
+    mtn_noise = mtn_noise * 0.35f + domed * 0.65f;
 
     float noise=n_base*(sw_pla+sw_for)
             +(n_base*0.25f+n_foot*0.75f)*sw_foot
@@ -385,10 +405,27 @@ float WorldGenerator::compute_height(float wx,float wz,float u,float v) const{
     noise=std::max(0.0f,std::min(1.0f,noise));
 
     float result=h_min+noise*(h_max-h_min);
-    // Gentler coastline: widen the water blend so land eases down to the
-    // waterline over a larger distance instead of dropping off sharply.
-    float coast_t=smoothstep(1.0f-(w_wat/0.75f));
-    result=result*coast_t+H_WATER*(1.0f-coast_t);
+
+    // --- Fake erosion ---------------------------------------------------
+    // Carve thin channels (gullies) only into mountain terrain. Tied to the
+    // mountain biome weight so plains, forests, and foothills stay smooth and
+    // free of the seam-like creases ridged noise would otherwise create.
+    if (sw_mtn > 0.01f) {
+        float erosion = fbm_ridged(wx, wz, FBM_FOOT, seed + 54321);
+        erosion = erosion * erosion;             // sharpen into channels
+        float erosion_depth = 14.0f;             // max carve depth in units
+        result -= erosion * sw_mtn * erosion_depth;
+    }
+    // --------------------------------------------------------------------
+
+    // Water is the lowest ground. Where water weight is present, drive the
+    // height down to a sunk floor and let it dominate the land noise.
+    if (w_wat > 0.0f) {
+        float wt = std::min(1.0f, w_wat / 0.5f);   // full sink by the time water hits 0.5
+        wt = wt * wt * (3.0f - 2.0f * wt);          // smoothstep
+        float sunk = H_WATER - 8.0f;                // depth of open-water floor
+        result = result * (1.0f - wt) + sunk * wt;
+    }
     return result;
 }
 
@@ -601,6 +638,19 @@ Ref<ArrayMesh> WorldGenerator::build_chunk_mesh(int cx,int cz){
                 blended_col=COLOR_PLAINS   *bw_pla
                            +COLOR_FOREST   *bw_for
                            +COLOR_FOOTHILLS*bw_foot;
+
+                // --- Color variation on plains / forest / hill floors -------
+                // Two noise fields: a broad one for large patches and a finer
+                // one for mottling. They nudge brightness and green slightly
+                // so the ground isn't a flat single color.
+                float cv_broad = snoise(wx, wz, 0.0035f, seed + 71113); // -1..1
+                float cv_fine  = snoise(wx, wz, 0.0140f, seed + 60611); // -1..1
+                float bright = 1.0f + cv_broad * 0.10f + cv_fine * 0.05f;
+                float green  = 1.0f + cv_broad * 0.06f - cv_fine * 0.03f;
+                blended_col.r = std::max(0.0f, std::min(1.0f, blended_col.r * bright));
+                blended_col.g = std::max(0.0f, std::min(1.0f, blended_col.g * bright * green));
+                blended_col.b = std::max(0.0f, std::min(1.0f, blended_col.b * bright));
+                // ------------------------------------------------------------
             }
             cols[i]=blended_col;
         }

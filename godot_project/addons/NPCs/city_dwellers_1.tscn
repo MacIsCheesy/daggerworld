@@ -1,0 +1,5 @@
+[gd_scene format=3 uid="uid://ck3yacdf46ist"]
+
+[ext_resource type="PackedScene" uid="uid://w0t0n2fyabsj" path="res://addons/NPCs/city_dwellers_1.fbx" id="1_wq2lo"]
+
+[node name="city_dwellers_1" unique_id=548622310 instance=ExtResource("1_wq2lo")]

@@ -1,6 +1,6 @@
 extends Node3D
 
-@export var tower_count : int = 12  # how many towers to attempt to place
+@export var tower_count : int = 20  # how many towers to attempt to place
 
 const TOWER_SCENE : String = "res://addons/Entrances/Tower.tscn"
 const GROUND_OFFSET : float = 0.0   # adjust if tower floats or sinks
@@ -93,3 +93,6 @@ func _seed_from_position(wx: float, wz: float) -> int:
 
 func get_towers() -> Array:
 	return _towers
+
+func get_world_size() -> Vector2:
+	return Vector2(_world_w, _world_h)

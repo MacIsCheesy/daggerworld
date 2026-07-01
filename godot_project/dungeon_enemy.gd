@@ -111,7 +111,21 @@ func take_damage(amount: float) -> void:
 
 func _die() -> void:
 	_dead = true
+	_spawn_corpse()
 	queue_free()
+
+func _spawn_corpse() -> void:
+	if _mesh_node == null or _mesh_node.mesh == null:
+		return
+	var corpse_script := preload("res://corpse.gd")
+	var corpse : StaticBody3D = corpse_script.new()
+	get_parent().add_child(corpse)
+	corpse.global_position = global_position
+	corpse.rotation = rotation
+	var y_off : float = MESH_Y_OFFSETS.get(enemy_type, 0.0)
+	var tilt_right : bool = (randi() % 2) == 0
+	var tex := load("res://addons/Animals/wild_animals_map.png") as Texture2D
+	corpse.call_deferred("setup", _mesh_node.mesh, y_off, tilt_right, tex)
 
 # ---------------------------------------------------------------------------
 func _physics_process(delta: float) -> void:

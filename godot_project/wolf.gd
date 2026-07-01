@@ -76,7 +76,30 @@ func take_damage(amount: float) -> void:
 		_health_bar.take_damage_visual(_hp)
 	if _hp <= 0.0:
 		_dead = true
+		_spawn_corpse()
 		queue_free()
+
+func _spawn_corpse() -> void:
+	var mi := _find_child_mesh(self)
+	if mi == null or mi.mesh == null:
+		return
+	var corpse_script := preload("res://corpse.gd")
+	var corpse : StaticBody3D = corpse_script.new()
+	get_parent().add_child(corpse)
+	corpse.global_position = global_position
+	corpse.rotation = rotation
+	var tilt_right : bool = (randi() % 2) == 0
+	var tex := load("res://addons/Animals/wild_animals_map.png") as Texture2D
+	corpse.call_deferred("setup", mi.mesh, 0.0, tilt_right, tex)
+
+func _find_child_mesh(node: Node) -> MeshInstance3D:
+	# Only look at DIRECT children — the animal mesh is a direct child added by
+	# the spawner. The health bar's quad meshes are nested deeper, so not
+	# recursing avoids grabbing a flat health-bar quad by mistake.
+	for c in node.get_children():
+		if c is MeshInstance3D:
+			return c as MeshInstance3D
+	return null
 
 func setup(gc: Vector3, wg: Node3D) -> void:
 	group_center = gc
@@ -117,7 +140,25 @@ func _do_chase(delta: float) -> void:
 		return
 	var dir : Vector3 = Vector3(to_player.x, 0, to_player.z).normalized()
 	global_position += dir * CHASE_SPEED * delta
+	_apply_separation(delta)
 	_face_dir(dir, delta)
+
+const SEP_RADIUS    : float = 2.2
+const SEP_STRENGTH  : float = 4.0
+
+func _apply_separation(delta: float) -> void:
+	# Hard positional push so animals never settle inside one another.
+	var push : Vector3 = Vector3.ZERO
+	for other in get_tree().get_nodes_in_group("animals"):
+		if other == self or not is_instance_valid(other):
+			continue
+		var off : Vector3 = global_position - other.global_position
+		off.y = 0.0
+		var d : float = off.length()
+		if d > 0.001 and d < SEP_RADIUS:
+			push += off.normalized() * (1.0 - d / SEP_RADIUS)
+	if push != Vector3.ZERO:
+		global_position += push * SEP_STRENGTH * delta
 
 func _do_attack(delta: float) -> void:
 	if _player == null:
@@ -129,6 +170,7 @@ func _do_attack(delta: float) -> void:
 		state = State.CHASE
 		return
 	var dir : Vector3 = Vector3(to_player.x, 0, to_player.z).normalized()
+	_apply_separation(delta)
 	_face_dir(dir, delta)
 	if _attack_timer <= 0.0:
 		_attack_timer = ATTACK_COOLDOWN

@@ -5,6 +5,7 @@ extends CanvasLayer
 # ---------------------------------------------------------------------------
 var _inventory    : Node = null
 var _stats_screen : Node = null  # reuse existing stats screen for Skills tab
+var _player       : Node = null
 var _is_open      : bool = false
 
 # ---------------------------------------------------------------------------
@@ -19,6 +20,7 @@ var _selected_item  : Object = null   # currently selected inventory item
 var _action_btn_equip  : Button = null
 var _action_btn_drop   : Button = null
 var _tab_bar        : HBoxContainer = null
+var _coins_label    : Label = null
 
 const SLOT_NAMES : Array[String] = ["head", "chest", "weapon", "shield"]
 const SLOT_LABELS: Array[String] = ["Head", "Chest", "Weapon", "Shield"]
@@ -35,6 +37,9 @@ func set_inventory(inv: Node) -> void:
 
 func set_stats_screen(ss: Node) -> void:
 	_stats_screen = ss
+
+func set_player(p: Node) -> void:
+	_player = p
 
 # ---------------------------------------------------------------------------
 func toggle() -> void:
@@ -76,6 +81,19 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color(0.9, 0.85, 0.6))
 	_panel.add_child(title)
+
+	# Coins display (top-right of panel)
+	_coins_label = Label.new()
+	_coins_label.text                 = "Coins: 0"
+	_coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_coins_label.anchor_left          = 0.5
+	_coins_label.anchor_right         = 1.0
+	_coins_label.offset_top           = 14.0
+	_coins_label.offset_bottom        = 40.0
+	_coins_label.offset_right         = -16.0
+	_coins_label.add_theme_font_size_override("font_size", 16)
+	_coins_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	_panel.add_child(_coins_label)
 
 	# Divider
 	var div := _make_divider(0.0, 1.0, 46.0, 48.0)
@@ -318,6 +336,10 @@ func _refresh() -> void:
 	if _inventory == null:
 		return
 
+	# Coin balance
+	if _coins_label:
+		_coins_label.text = "Coins: %d" % _inventory.coins
+
 	# Refresh equipment slots
 	for slot in SLOT_NAMES:
 		var item = _inventory.get_equipped(slot)
@@ -354,7 +376,14 @@ func _make_item_row(item) -> Button:
 	sty_pressed.set_content_margin_all(6.0)
 
 	var btn := Button.new()
-	btn.text                  = "%s  [%s]" % [item.name, item.type.capitalize()]
+	var label_text : String = ""
+	if item.type == "weapon":
+		label_text = "%s  [Dmg %d]" % [item.name, item.damage]
+	elif item.type == "potion":
+		label_text = "%s  x%d" % [item.name, item.count]
+	else:
+		label_text = "%s  [%s]" % [item.name, item.type.capitalize()]
+	btn.text                  = label_text
 	btn.alignment             = HORIZONTAL_ALIGNMENT_LEFT
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.add_theme_stylebox_override("normal",  sty_normal)
@@ -370,18 +399,50 @@ func _make_item_row(item) -> Button:
 # ---------------------------------------------------------------------------
 func _on_item_selected(item) -> void:
 	_selected_item = item
-	_detail_label.text = "%s\n%s" % [item.name, item.description]
-	_action_btn_equip.visible = item.type in SLOT_NAMES
+	var detail : String = "%s\n%s" % [item.name, item.description]
+	if item.type == "weapon":
+		detail += "\nDamage: %d" % item.damage
+	elif item.type == "potion":
+		detail += "\nCount: %d" % item.count
+	_detail_label.text = detail
+
+	if item.type == "potion":
+		_action_btn_equip.text = "Use"
+		_action_btn_equip.visible = true
+	elif item.type in SLOT_NAMES:
+		_action_btn_equip.text = "Equip"
+		_action_btn_equip.visible = true
+	else:
+		_action_btn_equip.visible = false
 	_action_btn_drop.visible  = true
 
 func _on_equip() -> void:
 	if _selected_item == null or _inventory == null:
+		return
+	if _selected_item.type == "potion":
+		_use_selected_potion()
 		return
 	_inventory.equip(_selected_item)
 	_selected_item = null
 	_action_btn_equip.visible = false
 	_action_btn_drop.visible  = false
 	_detail_label.text = "Select an item to see details."
+	_refresh()
+
+func _use_selected_potion() -> void:
+	var item = _selected_item
+	# Apply heal through the player
+	if _player != null:
+		if item.heal_health > 0 and _player.has_method("heal_health"):
+			_player.heal_health(item.heal_health)
+		if item.heal_stamina > 0 and _player.has_method("heal_stamina"):
+			_player.heal_stamina(item.heal_stamina)
+	_inventory.use_potion(item)
+	if item.count <= 0:
+		_selected_item = null
+		_action_btn_equip.visible = false
+		_action_btn_drop.visible  = false
+		_detail_label.text = "Select an item to see details."
 	_refresh()
 
 func _on_unequip(slot: String) -> void:

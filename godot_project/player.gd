@@ -16,6 +16,7 @@ const SWORD_TEX_PATH     : String = "res://addons/Weapons/fbx/Texture_MAp_sword.
 const SFX_UNSHEATHE : String = "res://addons/sounds/Weapon_Unsheathing.wav"
 const SFX_SHEATHE   : String = "res://addons/sounds/Weapon_Sheathing.wav"
 const SFX_SWING     : String = "res://addons/sounds/Weapon_Swing.wav"
+const SFX_HIT       : String = "res://addons/sounds/Hit.wav"
 
 # Sword rest position — moved further right
 const SWORD_REST_POS     : Vector3 = Vector3(0.75, -0.55, -0.6)
@@ -51,6 +52,9 @@ var _spawn_pos     : Vector3 = Vector3.ZERO
 var _death_screen  : Node    = null
 var _inventory       : Node    = null
 var _inventory_screen: Node    = null
+var _loot_screen     : Node    = null
+var _map_screen      : Node    = null
+var _loot_prompt     : Label   = null
 
 const FALL_MIN_HEIGHT  : float = 6.0
 const FALL_MIN_DAMAGE  : float = 20.0
@@ -136,35 +140,54 @@ func _ready() -> void:
 	_hurt_overlay.mouse_filter  = Control.MOUSE_FILTER_IGNORE
 	hurt_layer.add_child(_hurt_overlay)
 
+	# Loot prompt label
+	var prompt_layer := CanvasLayer.new()
+	prompt_layer.layer = 9
+	add_child(prompt_layer)
+	_loot_prompt = Label.new()
+	_loot_prompt.text                 = ""
+	_loot_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loot_prompt.anchor_left          = 0.0
+	_loot_prompt.anchor_right         = 1.0
+	_loot_prompt.anchor_top           = 0.58
+	_loot_prompt.anchor_bottom        = 0.58
+	_loot_prompt.add_theme_font_size_override("font_size", 22)
+	_loot_prompt.add_theme_color_override("font_color", Color.WHITE)
+	_loot_prompt.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_loot_prompt.add_theme_constant_override("shadow_offset_x", 2)
+	_loot_prompt.add_theme_constant_override("shadow_offset_y", 2)
+	prompt_layer.add_child(_loot_prompt)
+
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
 func _setup_sword() -> void:
-	var packed := load(SWORD_MESH_PATH) as PackedScene
-	if not packed:
-		push_warning("[Player] Could not load sword: " + SWORD_MESH_PATH)
-		return
+	# Create the sword holder node empty — the actual blade mesh is loaded
+	# from whatever weapon is equipped when the player draws it.
+	sword_node = MeshInstance3D.new()
+	sword_node.position = SWORD_REST_POS
+	sword_node.rotation_degrees = SWORD_REST_ROT
+	sword_node.visible = false
+	camera.add_child(sword_node)
 
+func _load_sword_mesh(mesh_path: String) -> void:
+	# Swap the blade mesh to match the given weapon path.
+	var packed := load(mesh_path) as PackedScene
+	if not packed:
+		push_warning("[Player] Could not load sword: " + mesh_path)
+		return
 	var inst := packed.instantiate()
 	var mi   := _find_mesh_instance(inst)
 	if mi == null or mi.mesh == null:
-		push_warning("[Player] No mesh found in sword FBX.")
+		push_warning("[Player] No mesh in sword FBX: " + mesh_path)
 		inst.queue_free()
 		return
-
 	var tex := load(SWORD_TEX_PATH) as Texture2D
 	if tex:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = tex
 		for s in mi.mesh.get_surface_count():
 			mi.mesh.surface_set_material(s, mat)
-
-	sword_node = MeshInstance3D.new()
 	sword_node.mesh = mi.mesh
-	sword_node.position = SWORD_REST_POS
-	sword_node.rotation_degrees = SWORD_REST_ROT
-	sword_node.visible = false
-	camera.add_child(sword_node)
-
 	inst.queue_free()
 
 func _find_mesh_instance(node: Node) -> MeshInstance3D:
@@ -197,6 +220,20 @@ func set_inventory(inv : Node) -> void:
 
 func set_inventory_screen(inv_screen : Node) -> void:
 	_inventory_screen = inv_screen
+
+func set_loot_screen(ls : Node) -> void:
+	_loot_screen = ls
+
+func set_map_screen(ms : Node) -> void:
+	_map_screen = ms
+
+# True when any full-screen menu is open — used to block sword swings
+func _any_menu_open() -> bool:
+	if _stats_screen and _stats_screen._is_open: return true
+	if _inventory_screen and _inventory_screen._is_open: return true
+	if _map_screen and _map_screen._is_open: return true
+	if _loot_screen and _loot_screen._is_open: return true
+	return false
 
 func _weapon_equipped() -> bool:
 	# If no inventory wired, default to allowing the sword (back-compat)
@@ -240,12 +277,22 @@ func _input(event: InputEvent) -> void:
 					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 				else:
 					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+		elif event.keycode == KEY_M:
+			if _map_screen:
+				_map_screen.toggle()
+				if _map_screen._is_open:
+					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+				else:
+					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 		elif event.keycode == KEY_ESCAPE:
 			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		elif event.keycode == KEY_E and not freecam:
+			_try_loot_corpse()
 
 	if event is InputEventMouseButton and event.pressed \
 			and event.button_index == MOUSE_BUTTON_LEFT \
-			and not freecam and not sword_sheathed and not _sword_busy:
+			and not freecam and not sword_sheathed and not _sword_busy \
+			and not _any_menu_open():
 		if _hud == null or _hud.on_swing():
 			_swing_sword()
 
@@ -267,6 +314,13 @@ func _toggle_sheathe() -> void:
 	sword_animating = true
 
 	if not sword_sheathed:
+		# Load the currently equipped weapon's mesh before drawing
+		var weapon = null
+		if _inventory and "equipped" in _inventory:
+			weapon = _inventory.equipped.get("weapon", null)
+		if weapon != null and weapon.mesh_path != "":
+			_load_sword_mesh(weapon.mesh_path)
+
 		_play_sfx(SFX_UNSHEATHE)
 		sword_node.position       = SWORD_SHEATHE_POS
 		sword_node.rotation_degrees = SWORD_SHEATHE_ROT
@@ -334,7 +388,7 @@ func _swing_sword() -> void:
 		_check_busy_done())
 
 const SWORD_RANGE      : float = 2.5   # how far the sword reaches
-const SWORD_BASE_DAMAGE : float = 10.0  # base damage at strength level 1
+const SWORD_BASE_DAMAGE : float = 2.0  # base added to the equipped sword's damage
 
 func _do_sword_hit() -> void:
 	# Raycast forward from camera; damage the first enemy within range
@@ -355,19 +409,71 @@ func _do_sword_hit() -> void:
 	while node != null:
 		if node.has_method("take_damage"):
 			node.take_damage(_sword_damage())
+			_play_sfx(SFX_HIT)
 			return
 		node = node.get_parent()
 
 func _sword_damage() -> float:
-	# Scale with strength skill — base + 2 per level above 1
+	# Base damage comes from the equipped sword; strength adds on top.
+	var weapon_dmg : float = 0.0
+	if _inventory and "equipped" in _inventory:
+		var weapon = _inventory.equipped.get("weapon", null)
+		if weapon != null:
+			weapon_dmg = float(weapon.damage)
 	var str_level : int = 1
 	if _stats and "strength_level" in _stats:
 		str_level = _stats.strength_level
-	return SWORD_BASE_DAMAGE + float(str_level - 1) * 2.0
+	# base 2 + the sword's own damage + strength scaling
+	return SWORD_BASE_DAMAGE + weapon_dmg + float(str_level - 1) * 2.0
 
 # Called by enemies when they attack the player
 func enemy_attack(amount: float) -> void:
 	_take_damage(amount)
+
+# Potion healing
+func heal_health(amount: float) -> void:
+	if _hud == null: return
+	var max_hp : float = 100.0 + (_stats.bonus_health if _stats else 0.0)
+	_hud.health = min(max_hp, _hud.health + amount)
+
+func heal_stamina(amount: float) -> void:
+	if _hud == null: return
+	var max_st : float = 100.0 + (_stats.bonus_stamina if _stats else 0.0)
+	_hud.stamina = min(max_st, _hud.stamina + amount)
+
+const LOOT_RANGE : float = 3.0
+
+func _corpse_in_view() -> Node:
+	var space := get_world_3d().direct_space_state
+	var from  : Vector3 = camera.global_position
+	var to    : Vector3 = from - camera.global_transform.basis.z * LOOT_RANGE
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	query.exclude = [get_rid()]
+	query.collision_mask = 0xFFFFFFFF
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return null
+	var node : Node = hit["collider"]
+	while node != null:
+		if node.has_meta("is_corpse"):
+			return node
+		node = node.get_parent()
+	return null
+
+func _update_loot_prompt() -> void:
+	if _loot_prompt == null: return
+	if freecam or _any_menu_open():
+		_loot_prompt.text = ""
+		return
+	var corpse := _corpse_in_view()
+	_loot_prompt.text = "[E] Loot Corpse" if corpse != null else ""
+
+func _try_loot_corpse() -> void:
+	if _loot_screen == null:
+		return
+	var corpse := _corpse_in_view()
+	if corpse != null:
+		_loot_screen.open_loot(corpse)
 
 func _toggle_freecam() -> void:
 	freecam = !freecam
@@ -413,6 +519,8 @@ func _physics_process(delta: float) -> void:
 		_process_freecam(delta)
 	else:
 		_process_player(delta)
+
+	_update_loot_prompt()
 
 func _process_player(delta: float) -> void:
 	if _dead:

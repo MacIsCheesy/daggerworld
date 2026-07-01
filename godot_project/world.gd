@@ -38,8 +38,8 @@ func _ready() -> void:
 
 	# Player
 	var player := $Player
-	player.global_position = Vector3(900.0, 30.0, 900.0)
-	player._spawn_pos      = Vector3(900.0, 30.0, 900.0)
+	player.global_position = Vector3(900.0, 34.0, 900.0)
+	player._spawn_pos      = Vector3(900.0, 34.0, 900.0)
 	player.set_wg(gen)
 	player.set_stats(stats)
 	player.set_physics_process(false)
@@ -84,7 +84,30 @@ func _ready() -> void:
 	add_child(inventory_screen)
 	inventory_screen.set_inventory(inventory)
 	inventory_screen.set_stats_screen(stats_screen)
+	inventory_screen.set_player(player)
 	player.set_inventory_screen(inventory_screen)
+
+	# Loot screen for corpses
+	var loot_screen := preload("res://loot_screen.gd").new()
+	add_child(loot_screen)
+	loot_screen.set_inventory(inventory)
+	player.set_loot_screen(loot_screen)
+
+	# Map screen (M key) — overworld only
+	var map_screen := preload("res://map_screen.gd").new()
+	add_child(map_screen)
+	map_screen.setup(player, towers)
+	player.set_map_screen(map_screen)
+
+	# Trade screen + trader NPC
+	var trade_screen := preload("res://trade_screen.gd").new()
+	add_child(trade_screen)
+	trade_screen.set_inventory(inventory)
+
+	var trader := preload("res://trader.gd").new()
+	add_child(trader)
+	trader.setup(player, gen, trade_screen)
+	map_screen.set_trader(trader)
 
 	# Death screen
 	var death_screen := preload("res://death_screen.gd").new()
@@ -105,13 +128,14 @@ func _setup_environment() -> void:
 	var env := Environment.new()
 	env.background_mode      = Environment.BG_SKY
 	env.sky                  = sky
-	# Use the sky itself for ambient lighting and reflections
+	# Keep the sky visible but dim its lighting contribution
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.0
+	env.ambient_light_energy = 0.15
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	# Tonemapping for a more natural look
+	# Dim the sky's own brightness so it isn't blinding
+	env.background_energy_multiplier = 0.3
 	env.tonemap_mode         = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure     = 0.1
+	env.tonemap_exposure     = 0.8
 
 	var we := WorldEnvironment.new()
 	we.environment = env
